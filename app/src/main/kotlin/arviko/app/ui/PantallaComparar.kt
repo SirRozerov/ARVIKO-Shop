@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -71,9 +73,10 @@ fun PantallaComparar(app: ArvikoApp, producto: String, alVolver: () -> Unit, mod
 }
 
 @Composable
-private fun TablaGrupo(g: GrupoComparacion) {
+internal fun TablaGrupo(g: GrupoComparacion) {
     val colores = MaterialTheme.colorScheme
     val minimo = g.filas.firstOrNull()?.precioUnitario
+    val maximo = g.filas.mapNotNull { it.precioUnitario }.maxOrNull()
     Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = colores.surfaceContainer)) {
         Column(Modifier.padding(vertical = 8.dp)) {
@@ -81,7 +84,8 @@ private fun TablaGrupo(g: GrupoComparacion) {
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             g.filas.forEachIndexed { i, f ->
                 if (i > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colores.outlineVariant)
-                FilaComparacion(f, masBarata = i == 0,
+                FilaComparacion(f, masBarata = i == 0, orden = i,
+                    proporcion = f.precioUnitario?.let { p -> maximo?.takeIf { it > 0 }?.let { (p / it).toFloat().coerceIn(0.04f, 1f) } },
                     diferencia = if (i > 0 && minimo != null && minimo > 0 && f.precioUnitario != null) (f.precioUnitario!! / minimo - 1) * 100 else null)
             }
         }
@@ -89,10 +93,11 @@ private fun TablaGrupo(g: GrupoComparacion) {
 }
 
 @Composable
-private fun FilaComparacion(f: FilaOferta, masBarata: Boolean, diferencia: Double?) {
+private fun FilaComparacion(f: FilaOferta, masBarata: Boolean, orden: Int, proporcion: Float?, diferencia: Double?) {
     val colores = MaterialTheme.colorScheme
     val avisos = LocalAvisos.current
     val contenido = @Composable {
+        Column {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -112,13 +117,28 @@ private fun FilaComparacion(f: FilaOferta, masBarata: Boolean, diferencia: Doubl
                 }
             }
             when {
-                masBarata -> Text("Más barato", style = MaterialTheme.typography.labelLarge, color = colores.secondary, textAlign = TextAlign.End)
+                masBarata -> Text("Más barato", style = MaterialTheme.typography.labelLarge, color = colores.secondary, textAlign = TextAlign.End,
+                    modifier = Modifier.sello("sello${f.ofertaId}", retraso = 550))
                 diferencia != null -> Text(porcentajeTexto(diferencia), style = MaterialTheme.typography.labelLarge,
                     color = colores.onSurfaceVariant, textAlign = TextAlign.End)
             }
+        }
+        if (proporcion != null) BarraComparacion(f.ofertaId, proporcion, orden, if (masBarata) colores.secondary else colores.primary)
         }
     }
     if (masBarata) Surface(color = colores.secondaryContainer, shape = RoundedCornerShape(14.dp),
         modifier = Modifier.padding(horizontal = 8.dp)) { contenido() }
     else contenido()
+}
+
+@Composable
+private fun BarraComparacion(ofertaId: Long, proporcion: Float, orden: Int, color: androidx.compose.ui.graphics.Color) {
+    val crece by unaVez("barra$ofertaId", retraso = 90 * orden.coerceAtMost(8), spec = androidx.compose.animation.core.tween(450))
+    val fondo = MaterialTheme.colorScheme.surfaceContainerHighest
+    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 10.dp).height(6.dp)
+        .clearAndSetSemantics { }) {
+        val esquina = androidx.compose.ui.geometry.CornerRadius(size.height / 2)
+        drawRoundRect(fondo, cornerRadius = esquina)
+        drawRoundRect(color, size = androidx.compose.ui.geometry.Size(size.width * proporcion * crece, size.height), cornerRadius = esquina)
+    }
 }

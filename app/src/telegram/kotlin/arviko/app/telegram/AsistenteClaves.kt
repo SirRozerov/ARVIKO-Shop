@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package arviko.app.telegram
 
+import arviko.app.ui.hundir
 import android.content.Context
 import android.webkit.WebView
 import androidx.compose.animation.animateContentSize
@@ -169,7 +170,7 @@ internal object AsistenteClaves {
         Text("Conecta tu cuenta", style = MaterialTheme.typography.titleSmall)
         Text("Para leer tus grupos, Telegram pide unas claves tuyas. Se crean en su página en unos 2 minutos y ARVIKO te guía paso a paso.",
             style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp, bottom = 10.dp))
-        Button(onClick = { e.verWeb = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp), shape = RoundedCornerShape(16.dp)) {
+        Button(onClick = { e.verWeb = true }, modifier = Modifier.hundir().fillMaxWidth().heightIn(min = 52.dp), shape = RoundedCornerShape(16.dp)) {
             Text(if (e.web == null) "Abrir la página de Telegram aquí" else "Volver a la página de Telegram")
         }
         TextButton(onClick = { abrirEnNavegador(ctx) }, modifier = Modifier.fillMaxWidth()) { Text("Prefiero abrirla en mi navegador") }
@@ -178,7 +179,7 @@ internal object AsistenteClaves {
 
         Campos(e, Modifier.padding(top = 12.dp))
         Button(enabled = e.idOk && e.hashOk, onClick = { guardar() },
-            modifier = Modifier.fillMaxWidth().padding(top = 10.dp).heightIn(min = 52.dp), shape = RoundedCornerShape(16.dp)) { Text("Guardar y seguir") }
+            modifier = Modifier.hundir().fillMaxWidth().padding(top = 10.dp).heightIn(min = 52.dp), shape = RoundedCornerShape(16.dp)) { Text("Guardar y seguir") }
         if (e.web != null) TextButton(onClick = { cerrarSesionPagina() }, modifier = Modifier.fillMaxWidth()) {
             Text("Empezar de nuevo (cierra la sesión de la página)", color = c.error)
         }
@@ -239,7 +240,7 @@ internal object AsistenteClaves {
                             else "Eso parece el api_id (el número), no el api_hash. ¿Lo pongo en su sitio?",
                             style = MaterialTheme.typography.bodyMedium, color = c.onTertiaryContainer)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = {
+                            Button(modifier = Modifier.hundir(), onClick = {
                                 if (destino == CodigosTelegram.Campo.HASH) e.hash = valor else e.id = valor
                                 e.mover = null
                             }) { Text("Sí, moverlo") }
@@ -264,7 +265,7 @@ internal object AsistenteClaves {
                 isError = valor.isNotEmpty() && !valido && (teclado == KeyboardType.Number && valor.length > 10 || teclado != KeyboardType.Number && valor.length >= 32),
                 trailingIcon = if (valido) ({ Icon(Iconos.Hecho, "Correcto", tint = verde) }) else null,
                 supportingText = { Text(if (valido) "Correcto" else ayuda, color = if (valido) verde else c.onSurfaceVariant) })
-            FilledTonalButton(onClick = alPegar, shape = RoundedCornerShape(12.dp), modifier = Modifier.heightIn(min = 44.dp)) {
+            FilledTonalButton(onClick = alPegar, shape = RoundedCornerShape(12.dp), modifier = Modifier.hundir().heightIn(min = 44.dp)) {
                 Text("Pegar ${etiqueta.removePrefix("App ")}")
             }
         }
@@ -335,7 +336,7 @@ internal object AsistenteClaves {
                             Column(Modifier.verticalScroll(rememberScrollState()).padding(12.dp)) {
                                 Campos(e)
                                 Button(enabled = e.idOk && e.hashOk, onClick = alGuardar,
-                                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 48.dp), shape = RoundedCornerShape(14.dp)) {
+                                    modifier = Modifier.hundir().fillMaxWidth().padding(top = 8.dp).heightIn(min = 48.dp), shape = RoundedCornerShape(14.dp)) {
                                     Text("Guardar y seguir")
                                 }
                             }
@@ -434,7 +435,7 @@ internal object AsistenteClaves {
                     TextButton(onClick = { copiar("arvikoshop") }) { Text("Copiar «arvikoshop»") }
                 }
                 if (paso < Pantalla.CLAVES.orden) OutlinedButton(onClick = { e.manual = maxOf(paso, 0) + 1 },
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 48.dp), shape = RoundedCornerShape(14.dp)) {
+                    modifier = Modifier.hundir().fillMaxWidth().padding(top = 8.dp).heightIn(min = 48.dp), shape = RoundedCornerShape(14.dp)) {
                     Text("Ya hice este paso")
                 }
             }

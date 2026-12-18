@@ -111,6 +111,7 @@ fun HojaDetalle(app: ArvikoApp, f: FilaOferta, veces: Int, alCerrar: () -> Unit,
     var historial by remember { mutableStateOf<arviko.datos.SerieProducto?>(null) }
     var mensaje by remember { mutableStateOf<String?>(null) }
     var crearAlerta by remember { mutableStateOf(false) }
+    var alertasCreadas by remember { mutableStateOf(0) }
     var confirmarOcultar by remember { mutableStateOf(false) }
     LaunchedEffect(f.ofertaId, "historial") {
         historial = app.tendencias.serie(f.producto, app.ciudad, java.time.LocalDate.now(), 30,
@@ -239,7 +240,7 @@ fun HojaDetalle(app: ArvikoApp, f: FilaOferta, veces: Int, alCerrar: () -> Unit,
 
             FlowRow(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = alComparar) { Icon(Iconos.Comparar, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Comparar") }
-                if (RepositorioOfertas.enlaceTelegram(f) != null) FilledTonalButton(onClick = alContactar) {
+                if (RepositorioOfertas.enlaceTelegram(f) != null) FilledTonalButton(modifier = Modifier.hundir(), onClick = alContactar) {
                     Icon(Iconos.Mensaje, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Contactar")
                 }
             }
@@ -270,13 +271,22 @@ fun HojaDetalle(app: ArvikoApp, f: FilaOferta, veces: Int, alCerrar: () -> Unit,
                     Icon(Iconos.Ocultar, null, Modifier.size(18.dp), tint = c.error); Spacer(Modifier.width(6.dp)); Text("Esto está mal", color = c.error)
                 }
             }
-            mensaje?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.secondary, modifier = Modifier.padding(top = 4.dp)) }
+            mensaje?.let { m ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
+                    if (alertasCreadas > 0 && m.startsWith("Alerta creada")) androidx.compose.runtime.key(alertasCreadas) {
+                        val clave = "alerta${f.ofertaId}-$alertasCreadas"
+                        Icon(Iconos.Campana, null, Modifier.balanceo().size(22.dp), tint = c.secondary)
+                        Palomita(clave, c.secondary)
+                    }
+                    Text(m, style = MaterialTheme.typography.bodySmall, color = c.secondary)
+                }
+            }
         }
     }
 
     if (crearAlerta) DialogoAlerta(f, alCerrar = { crearAlerta = false }) { a ->
         crearAlerta = false
-        alcance.launch { app.compras.crearAlerta(a); mensaje = "Alerta creada: te avisaré cuando aparezca." }
+        alcance.launch { app.compras.crearAlerta(a); alertasCreadas++; mensaje = "Alerta creada: te avisaré cuando aparezca." }
     }
     // «Mal leída» (0.19): la persona dice QUÉ está mal; se guarda solo en el teléfono como ejemplo para
     // mejorar el lector, y se puede compartir a mano desde Ajustes → Alertas.
@@ -291,7 +301,7 @@ fun HojaDetalle(app: ArvikoApp, f: FilaOferta, veces: Int, alCerrar: () -> Unit,
                     androidx.compose.material3.OutlinedButton(onClick = {
                         confirmarOcultar = false
                         alcance.launch { app.compras.ocultar(f, m); alCerrar() }
-                    }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 2.dp)) { Text(m) }
+                    }, modifier = Modifier.hundir().fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 2.dp)) { Text(m) }
                 }
             }
         },
@@ -408,7 +418,7 @@ fun HojaFiltros(actuales: Filtros, grupos: List<GrupoEntidad>, alCerrar: () -> U
 
             androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
                 TextButton(onClick = { alAplicar(Filtros()) }) { Text("Quitar filtros") }
-                Button(onClick = {
+                Button(modifier = Modifier.hundir(), onClick = {
                     alAplicar(Filtros(numero(min), numero(max), domicilio, grupo, orden, dias, excluir, sinDudosos))
                 }) { Text("Aplicar") }
             }

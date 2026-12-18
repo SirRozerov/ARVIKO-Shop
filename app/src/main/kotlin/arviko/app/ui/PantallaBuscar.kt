@@ -14,6 +14,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.background
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -127,6 +128,7 @@ fun PantallaBuscar(app: ArvikoApp, estado: EstadoBusqueda, alComparar: (String) 
         agotadas = app.guardados.noDisponibles().filterValues { it == "AGOTADA" }.keys
         busquedas = app.guardados.busquedasConNuevas(app.ciudad)
     }
+    var recienEncendida by remember { mutableStateOf<Long?>(null) }
     var buscarDesdeFuera by remember { mutableStateOf(false) }
     // Android 13+: permiso para notificar (si lo niega, la alerta sigue saliendo dentro de la app).
     val permisoAvisos = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -308,7 +310,7 @@ fun PantallaBuscar(app: ArvikoApp, estado: EstadoBusqueda, alComparar: (String) 
             Surface(color = colores.secondaryContainer, contentColor = colores.onSecondaryContainer, shape = RoundedCornerShape(16.dp)) {
                 Column(Modifier.fillMaxWidth().padding(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Iconos.Campana, null, Modifier.size(18.dp))
+                        Icon(Iconos.Campana, null, Modifier.balanceo("cumplida" + app.tareas.avisos.joinToString { "${it.alerta.id}-${it.oferta.ofertaId}" }).size(18.dp))
                         Text("  Alertas de precio", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                         IconButton(onClick = { app.tareas.avisos = emptyList() }) { Icon(Iconos.Cerrar, "Cerrar alertas", Modifier.size(16.dp)) }
                     }
@@ -351,10 +353,11 @@ fun PantallaBuscar(app: ArvikoApp, estado: EstadoBusqueda, alComparar: (String) 
                         leadingIcon = {
                             Icon(Iconos.Campana, if (b.busqueda.avisar) "Apagar alerta" else "Avisarme de ofertas nuevas",
                                 // El dibujo sigue pequeño, pero la zona para tocar mide 48 dp.
-                                Modifier.minimumInteractiveComponentSize().size(18.dp).clickable(
+                                Modifier.minimumInteractiveComponentSize().size(18.dp)
+                                    .then(if (recienEncendida == b.busqueda.id && b.busqueda.avisar) Modifier.balanceo() else Modifier).clickable(
                                     onClickLabel = if (b.busqueda.avisar) "Apagar alerta" else "Encender alerta",
                                     role = androidx.compose.ui.semantics.Role.Switch) {
-                                    if (!b.busqueda.avisar) pedirPermisoAvisos()
+                                    if (!b.busqueda.avisar) { pedirPermisoAvisos(); recienEncendida = b.busqueda.id }
                                     alcance.launch { app.guardados.avisar(b.busqueda.id, !b.busqueda.avisar); recargarGuardados() }
                                 }, tint = if (b.busqueda.avisar) colores.primary else colores.onSurfaceVariant.copy(alpha = 0.6f))
                         },
@@ -648,7 +651,7 @@ private fun SinDatos(alImportar: () -> Unit) {
     val tg = arviko.app.telegram.Telegram.disponible
     Vacio("Todavía no hay ofertas", if (tg) "Conecta tu Telegram en Importar, elige tus grupos de compraventa y pulsa «Leer»."
         else "Exporta un grupo desde Telegram Desktop en formato JSON y luego impórtalo aquí.") {
-        Button(onClick = alImportar, modifier = Modifier.padding(top = 12.dp)) { Text(if (tg) "Conectar Telegram" else "Importar exportación") }
+        Button(onClick = alImportar, modifier = Modifier.hundir().padding(top = 12.dp)) { Text(if (tg) "Conectar Telegram" else "Importar exportación") }
     }
 }
 
@@ -656,7 +659,7 @@ private fun SinDatos(alImportar: () -> Unit) {
 @Composable
 fun Vacio(titulo: String, texto: String, escena: Escena = Escena.DORMIR, accion: @Composable () -> Unit = {}) {
     Column(Modifier.fillMaxWidth().padding(vertical = 28.dp, horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Mascota(escena, 120.dp)
+        Mascota(escena, 120.dp, Modifier.saltoDeEntrada())
         Text(titulo, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 14.dp),
             textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         Text(texto, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -677,6 +680,7 @@ fun TarjetaOferta(f: FilaOferta, veces: Int, alComparar: () -> Unit, alContactar
     val detalles = remember(f.detalles, f.categoria) { detallesParaMostrar(f).filter { it.tipo in TIPOS_EN_TARJETA }.take(3) }
     val escala by androidx.compose.animation.core.animateFloatAsState(
         if (esFavorita) 1.15f else 1f, androidx.compose.animation.core.spring(dampingRatio = 0.4f), label = "estrella")
+    var chispas by remember { mutableStateOf(0) }
     // Fila de lista de precios: lo descriptivo a la izquierda, el precio alineado a la derecha.
     Column(modifier.fillMaxWidth().clickable(onClick = alAbrir).padding(top = 12.dp, bottom = 4.dp)) {
         // Con letra muy grande el precio va debajo del producto: al lado no cabe y los textos se partían letra a letra.
@@ -708,7 +712,7 @@ fun TarjetaOferta(f: FilaOferta, veces: Int, alComparar: () -> Unit, alContactar
         if (hayEtiquetas) FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             // Etiquetas de color (0.20): verde = buena noticia, ámbar = cuidado, gris = información.
-            if (bajo) Etiqueta("Bajó de precio", Iconos.Abajo, verdeAhorro().copy(alpha = 0.16f), verdeAhorro())
+            if (bajo) Etiqueta("Bajó de precio", Iconos.Abajo, verdeAhorro().copy(alpha = 0.16f), verdeAhorro(), Modifier.caidaRebote("bajo${f.ofertaId}"))
             if (nueva) Etiqueta("Nuevo hoy", null, colores.secondaryContainer, colores.onSecondaryContainer)
             EtiquetaNivel(nivel)
             enCasa?.let { Etiqueta(textoEnCasa(it), null, avisos.neutroFondo, avisos.neutroTexto) }
@@ -726,12 +730,12 @@ fun TarjetaOferta(f: FilaOferta, veces: Int, alComparar: () -> Unit, alContactar
         // Acciones discretas; «Contactar» con texto porque es la principal.
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
             if (alFavorito != null) IconButton(onClick = {
-                vibrar.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); alFavorito()
+                vibrar.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); if (!esFavorita) chispas++; alFavorito()
             }) {
                 Icon(if (esFavorita) Iconos.Estrella else Iconos.EstrellaVacia,
                     contentDescription = if (esFavorita) "Quitar de guardadas" else "Guardar oferta",
                     tint = if (esFavorita) colores.secondary else colores.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp).graphicsLayer { scaleX = escala; scaleY = escala })
+                    modifier = Modifier.size(20.dp).chispas(chispas, colores.secondary).graphicsLayer { scaleX = escala; scaleY = escala })
             }
             if (alAnadir != null) {
                 // «+» da una vuelta y se convierte en ✔ al añadir; al revés al quitar.
@@ -837,20 +841,27 @@ private fun Modifier.aparecer(indice: Int, generacion: Int, atenuada: Boolean): 
     }
 }
 
-/** Tarjeta gris mientras carga una búsqueda. */
+/** Tarjeta gris mientras carga una búsqueda, con un destello que la recorre. */
 @Composable
 fun TarjetaCargando(modifier: Modifier = Modifier) {
-    val alfa = if (sinAnimaciones()) 0.5f else {
-        val transicion = androidx.compose.animation.core.rememberInfiniteTransition(label = "cargando")
-        transicion.animateFloat(0.35f, 0.7f, androidx.compose.animation.core.infiniteRepeatable(
-            androidx.compose.animation.core.tween(800), androidx.compose.animation.core.RepeatMode.Reverse), label = "alfa").value
-    }
-    val gris = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = alfa)
+    val paso = if (sinAnimaciones()) null else androidx.compose.animation.core.rememberInfiniteTransition(label = "cargando")
+        .animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(
+            androidx.compose.animation.core.tween(1200, easing = androidx.compose.animation.core.LinearEasing)), label = "destello")
+    val gris = MaterialTheme.colorScheme.surfaceContainerHighest
+    val luz = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.22f)
     Card(modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(0.35f, 0.6f, 0.45f).forEach { w ->
-                Surface(color = gris, shape = RoundedCornerShape(6.dp), modifier = Modifier.fillMaxWidth(w).height(14.dp)) {}
+                androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth(w).height(14.dp).drawBehind {
+                    val esquina = androidx.compose.ui.geometry.CornerRadius(6.dp.toPx())
+                    drawRoundRect(gris, cornerRadius = esquina)
+                    val t = paso?.value ?: return@drawBehind
+                    val ancho = 90.dp.toPx()
+                    val x = -ancho + (size.width + ancho * 2) * t
+                    drawRoundRect(androidx.compose.ui.graphics.Brush.horizontalGradient(
+                        listOf(Color.Transparent, luz, Color.Transparent), startX = x - ancho, endX = x + ancho), cornerRadius = esquina)
+                })
             }
         }
     }
@@ -942,7 +953,7 @@ private fun TarjetaModoFacil(app: ArvikoApp) {
                     style = MaterialTheme.typography.bodyMedium, color = c.onSecondaryContainer, modifier = Modifier.weight(1f).padding(start = 10.dp))
             }
             androidx.compose.foundation.layout.FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { ModoFacil.activo = true; app.ajustes.modoFacil = true; app.ajustes.modoFacilOfrecido = true; ver = false }) {
+                Button(onClick = { ModoFacil.activo = true; app.ajustes.modoFacil = true; app.ajustes.modoFacilOfrecido = true; ver = false }, modifier = Modifier.hundir()) {
                     Text("Sí, activarlo")
                 }
                 TextButton(onClick = { app.ajustes.modoFacilOfrecido = true; ver = false }) { Text("No, gracias") }

@@ -40,7 +40,10 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun <T> Selector(opciones: List<T>, elegida: T, texto: (T) -> String, alElegir: (T) -> Unit) {
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+    // Sin sitio para tres botones en fila, los nombres saldrían cortados.
+    if (pocoAncho()) androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        opciones.forEach { o -> androidx.compose.material3.FilterChip(o == elegida, { alElegir(o) }, { Text(texto(o)) }) }
+    } else SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
         opciones.forEachIndexed { i, o ->
             SegmentedButton(selected = o == elegida, onClick = { alElegir(o) },
                 shape = SegmentedButtonDefaults.itemShape(i, opciones.size), label = { Text(texto(o), maxLines = 1) })
@@ -200,7 +203,7 @@ fun PantallaAjustes(app: ArvikoApp, modo: ModoTema, alCambiarTema: (ModoTema) ->
                     style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp))
                 if (tareas.trabajando) Column(Modifier.padding(top = 8.dp)) { ProgresoTarea(tareas) }
                 else androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                    Button(onClick = { tareas.recalcular() }, enabled = pendientes > 0) { Text("Recalcular") }
+                    Button(modifier = Modifier.hundir(), onClick = { tareas.recalcular() }, enabled = pendientes > 0) { Text("Recalcular") }
                     TextButton(onClick = { tareas.recalcular(todos = true) }) { Text("Recalcular todo") }
                 }
                 tareas.mensaje?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp)) }
@@ -290,7 +293,7 @@ fun PantallaAjustes(app: ArvikoApp, modo: ModoTema, alCambiarTema: (ModoTema) ->
                                 .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, texto), "Enviar ejemplos"))
                         }
                     }
-                }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(top = 6.dp)) {
+                }, modifier = Modifier.hundir().fillMaxWidth().heightIn(min = 48.dp).padding(top = 6.dp)) {
                     androidx.compose.material3.Icon(Iconos.Compartir, null, Modifier.size(18.dp)); Text("  Enviar ejemplos para mejorar ARVIKO")
                 }
             }
@@ -356,7 +359,7 @@ fun PantallaAjustes(app: ArvikoApp, modo: ModoTema, alCambiarTema: (ModoTema) ->
                 Text("La copia de seguridad guarda tus ofertas, grupos y guardados en un archivo cifrado con una contraseña, para pasarlos a otro teléfono o recuperarlos.",
                     style = MaterialTheme.typography.bodySmall, color = colores.onSurfaceVariant)
                 androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                    Button(onClick = { pedirContrasenaCopia = true }, enabled = !tareas.trabajando) { Text("Guardar copia") }
+                    Button(modifier = Modifier.hundir(), onClick = { pedirContrasenaCopia = true }, enabled = !tareas.trabajando) { Text("Guardar copia") }
                     TextButton(onClick = { elegirCopia.launch(arrayOf("*/*")) }, enabled = !tareas.trabajando) { Text("Restaurar copia") }
                 }
                 // Copia guardada: ARVIKO lo celebra.
@@ -420,14 +423,14 @@ fun PantallaAjustes(app: ArvikoApp, modo: ModoTema, alCambiarTema: (ModoTema) ->
                     }
                     if (runCatching { contexto.startActivity(correo) }.isFailure)
                         android.widget.Toast.makeText(contexto, "No hay app de correo. Escribe a ${arviko.app.Enlaces.CORREO}", android.widget.Toast.LENGTH_LONG).show()
-                }, modifier = Modifier.padding(top = 8.dp).fillMaxWidth().heightIn(min = 48.dp)) {
+                }, modifier = Modifier.hundir().padding(top = 8.dp).fillMaxWidth().heightIn(min = 48.dp)) {
                     androidx.compose.material3.Icon(Iconos.Mensaje, null, Modifier.size(18.dp))
                     Text("  Escribir por correo")
                 }
                 Text(arviko.app.Enlaces.CORREO, style = MaterialTheme.typography.bodySmall, color = colores.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp))
                 androidx.compose.material3.OutlinedButton(onClick = { abrir(arviko.app.Enlaces.CONTACTO) },
-                    modifier = Modifier.padding(top = 8.dp).fillMaxWidth().heightIn(min = 48.dp)) {
+                    modifier = Modifier.hundir().padding(top = 8.dp).fillMaxWidth().heightIn(min = 48.dp)) {
                     androidx.compose.material3.Icon(Iconos.Github, null, Modifier.size(18.dp))
                     Text("  Reportar en GitHub (con cuenta)")
                 }
@@ -447,19 +450,19 @@ fun PantallaAjustes(app: ArvikoApp, modo: ModoTema, alCambiarTema: (ModoTema) ->
         Bloque("Síguenos", null) {
             Text("Novedades, consejos y avisos de ARVIKO Shop.", style = MaterialTheme.typography.bodySmall, color = colores.onSurfaceVariant)
             fun abrirRed(url: String) = runCatching { contexto.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 10.dp)) {
-                androidx.compose.material3.FilledTonalButton(onClick = { abrirRed(arviko.app.Enlaces.INSTAGRAM) }, modifier = Modifier.weight(1f)) {
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 10.dp)) {
+                androidx.compose.material3.FilledTonalButton(onClick = { abrirRed(arviko.app.Enlaces.INSTAGRAM) }, modifier = Modifier.hundir().weight(1f)) {
                     androidx.compose.material3.Icon(Iconos.Instagram, null, Modifier.size(18.dp)); Text("  Instagram")
                 }
-                androidx.compose.material3.FilledTonalButton(onClick = { abrirRed(arviko.app.Enlaces.WHATSAPP) }, modifier = Modifier.weight(1f)) {
+                androidx.compose.material3.FilledTonalButton(onClick = { abrirRed(arviko.app.Enlaces.WHATSAPP) }, modifier = Modifier.hundir().weight(1f)) {
                     androidx.compose.material3.Icon(Iconos.Whatsapp, null, Modifier.size(18.dp)); Text("  Canal")
                 }
             }
-            androidx.compose.material3.FilledTonalButton(onClick = { abrirRed(arviko.app.Enlaces.WEB) }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+            androidx.compose.material3.FilledTonalButton(onClick = { abrirRed(arviko.app.Enlaces.WEB) }, modifier = Modifier.hundir().fillMaxWidth().padding(top = 6.dp)) {
                 androidx.compose.material3.Icon(Iconos.Web, null, Modifier.size(18.dp)); Text("  Página web")
             }
             arviko.app.Enlaces.GITHUB_REPO?.let { url ->
-                androidx.compose.material3.OutlinedButton(onClick = { abrirRed(url) }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                androidx.compose.material3.OutlinedButton(onClick = { abrirRed(url) }, modifier = Modifier.hundir().fillMaxWidth().padding(top = 6.dp)) {
                     androidx.compose.material3.Icon(Iconos.Github, null, Modifier.size(18.dp)); Text("  Código en GitHub")
                 }
             }

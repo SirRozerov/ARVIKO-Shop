@@ -105,7 +105,7 @@ fun TarjetaVersion(version: String, modifier: Modifier = Modifier) {
                     comprobando = false
                 }
             }, enabled = !comprobando, shape = RoundedCornerShape(16.dp),
-                modifier = ancho.heightIn(min = 52.dp).graphicsLayer { scaleX = respira; scaleY = respira }) {
+                modifier = ancho.hundir().heightIn(min = 52.dp).graphicsLayer { scaleX = respira; scaleY = respira }) {
                 if (comprobando) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                 else Icon(Iconos.Importar, null, Modifier.size(20.dp))
                 Text(if (comprobando) "  Comprobando…" else "  Buscar actualizaciones")
@@ -123,8 +123,8 @@ fun TarjetaVersion(version: String, modifier: Modifier = Modifier) {
                                     }
                                 }
                             }
-                            Button(onClick = { actualizar = true }, modifier = ancho) { Text("Descargar la versión nueva") }
-                            OutlinedButton(onClick = { abrir(arviko.app.Enlaces.WEB) }, modifier = ancho) {
+                            Button(onClick = { actualizar = true }, modifier = ancho.hundir()) { Text("Descargar la versión nueva") }
+                            OutlinedButton(onClick = { abrir(arviko.app.Enlaces.WEB) }, modifier = ancho.hundir()) {
                                 Icon(Iconos.Web, null, Modifier.size(18.dp)); Text("  Ver en la página web")
                             }
                             if (actualizar) ActualizarAhora(e.version, alWeb = { abrir(arviko.app.Enlaces.WEB) }) { actualizar = false }

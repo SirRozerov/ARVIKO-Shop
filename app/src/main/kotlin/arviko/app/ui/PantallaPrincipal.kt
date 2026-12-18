@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.size
@@ -73,7 +73,7 @@ fun PantallaPrincipal(app: ArvikoApp, modo: ModoTema, alCambiarTema: (ModoTema) 
 @Composable
 fun PantallaInicio() {
     Box(Modifier.fillMaxSize().background(Marca.Fondo), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
             LogoArviko(176.dp)
             Spacer(Modifier.height(20.dp))
             Text("ARVIKO Shop", color = Marca.Cian, fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = 6.sp)
@@ -105,14 +105,15 @@ private fun Navegacion(app: ArvikoApp, modo: ModoTema, alCambiarTema: (ModoTema)
         AnimatedContent(targetState = comparando to seccion, label = "seccion",
             transitionSpec = { if (Animaciones.reducir) androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
                 else fadeIn() togetherWith fadeOut() }) { (comp, sec) ->
+            val columna = m.anchoMaximo(if (comp == null && sec == Seccion.BUSCAR) ANCHO_REJILLA else ANCHO_LECTURA)
             when {
-                comp != null -> PantallaComparar(app, comp, alVolver = { comparando = null }, modifier = m)
+                comp != null -> PantallaComparar(app, comp, alVolver = { comparando = null }, modifier = columna)
                 sec == Seccion.BUSCAR -> PantallaBuscar(app, busqueda, alComparar = { comparando = it }, alImportar = { seccion = Seccion.IMPORTAR },
-                    alTendencias = { seccion = Seccion.TENDENCIAS }, modifier = m)
-                sec == Seccion.TENDENCIAS -> PantallaTendencias(app, modifier = m)
-                sec == Seccion.LISTA -> PantallaLista(app, modifier = m)
-                sec == Seccion.IMPORTAR -> PantallaImportar(app, modifier = m)
-                else -> PantallaAjustes(app, modo, alCambiarTema, letra = letra, alCambiarLetra = alCambiarLetra, modifier = m)
+                    alTendencias = { seccion = Seccion.TENDENCIAS }, modifier = columna)
+                sec == Seccion.TENDENCIAS -> PantallaTendencias(app, modifier = columna)
+                sec == Seccion.LISTA -> PantallaLista(app, modifier = columna)
+                sec == Seccion.IMPORTAR -> PantallaImportar(app, modifier = columna)
+                else -> PantallaAjustes(app, modo, alCambiarTema, letra = letra, alCambiarLetra = alCambiarLetra, modifier = columna)
             }
         }
         // Guía corta la primera vez que se abre la app.
@@ -132,7 +133,7 @@ private fun Navegacion(app: ArvikoApp, modo: ModoTema, alCambiarTema: (ModoTema)
  * Si no caben enteros (pantalla estrecha o letra grande) solo se ven los iconos; TalkBack lee el nombre igual.
  */
 @Composable
-private fun BarraFlotante(actual: Seccion?, modifier: Modifier = Modifier, alElegir: (Seccion) -> Unit) {
+internal fun BarraFlotante(actual: Seccion?, modifier: Modifier = Modifier, alElegir: (Seccion) -> Unit) {
     val c = MaterialTheme.colorScheme
     // Los nombres solo si caben enteros (en móviles estrechos o con letra grande, solo iconos).
     val conNombres = anchoEnLetras() >= 380f
@@ -140,16 +141,23 @@ private fun BarraFlotante(actual: Seccion?, modifier: Modifier = Modifier, alEle
     androidx.compose.material3.Surface(modifier.fillMaxWidth().widthIn(max = 460.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
         color = c.surfaceContainerHigh.copy(alpha = 0.96f), shadowElevation = 8.dp, tonalElevation = 2.dp,
         border = androidx.compose.foundation.BorderStroke(1.dp, c.outline.copy(alpha = 0.5f))) {
-        Row(Modifier.padding(horizontal = 6.dp, vertical = 6.dp), horizontalArrangement = Arrangement.SpaceEvenly,
+        val indice = actual?.ordinal ?: -1
+        val pildora by androidx.compose.animation.core.animateFloatAsState(indice.coerceAtLeast(0).toFloat(),
+            if (quieta) androidx.compose.animation.core.snap() else androidx.compose.animation.core.spring(dampingRatio = 0.7f, stiffness = 400f), label = "pildora")
+        Row(Modifier.padding(horizontal = 6.dp, vertical = 6.dp).drawBehind {
+            if (indice < 0) return@drawBehind
+            val ancho = size.width / Seccion.entries.size
+            drawRoundRect(c.primaryContainer, androidx.compose.ui.geometry.Offset(pildora * ancho, 0f),
+                androidx.compose.ui.geometry.Size(ancho, size.height), androidx.compose.ui.geometry.CornerRadius(size.height / 2))
+        }, horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically) {
             Seccion.entries.forEach { s ->
                 val activa = s == actual
-                val fondo by androidx.compose.animation.animateColorAsState(if (activa) c.primaryContainer else Color.Transparent, label = "fondo")
                 val escala by androidx.compose.animation.core.animateFloatAsState(if (activa && !quieta) 1.15f else 1f,
                     androidx.compose.animation.core.spring(dampingRatio = 0.45f, stiffness = 500f), label = "salto")
                 val color = if (activa) c.onPrimaryContainer else c.onSurfaceVariant
                 Column(Modifier.weight(1f).height(if (conNombres) 58.dp else 48.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
-                    .background(fondo).clickable(onClickLabel = s.titulo) { alElegir(s) }
+                    .clickable(onClickLabel = s.titulo) { alElegir(s) }
                     .semantics { contentDescription = s.titulo; selected = activa },
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     Icon(s.icono, contentDescription = null, tint = color,
@@ -270,7 +278,7 @@ private fun AvisoVersionNueva(app: ArvikoApp) {
         confirmButton = {
             Column(Modifier.fillMaxWidth()) {
                 val ancho = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                androidx.compose.material3.Button(onClick = { actualizando = n; cerrar() }, modifier = ancho) { Text("Descargar la versión nueva") }
+                androidx.compose.material3.Button(onClick = { actualizando = n; cerrar() }, modifier = ancho.hundir()) { Text("Descargar la versión nueva") }
                 androidx.compose.material3.TextButton(onClick = { abrirWeb(); cerrar() }, modifier = ancho) { Text("Ir a la página web") }
                 androidx.compose.material3.TextButton(onClick = ::cerrar, modifier = ancho) { Text("Ahora no") }
             }

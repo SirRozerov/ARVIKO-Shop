@@ -32,7 +32,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import arviko.app.ArvikoApp
 import arviko.datos.RepositorioCompras
@@ -57,46 +58,27 @@ fun PantallaLista(app: ArvikoApp, modifier: Modifier = Modifier) {
         masBaratas = runCatching { app.compras.masBaratas(lista) }.getOrDefault(emptyMap())
     }
     LaunchedEffect(app.tareas.terminadas) { recargar() }
+    var lluvia by remember { mutableStateOf(0) }
     val total = RepositorioCompras.total(lista)
 
     // Una cosa de la lista (igual en los dos estilos).
     val filaLista: @Composable (ElementoListaEntidad, Modifier) -> Unit = { e, mod ->
-        Row(mod.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(e.hecho, { v -> alcance.launch { app.compras.marcar(e.id, v); recargar() } })
-            Column(Modifier.weight(1f)) {
-                Text((if (e.unidades > 1) "${e.unidades} × " else "") + nombreProducto(e.producto),
-                    style = MaterialTheme.typography.titleMedium,
-                    textDecoration = if (e.hecho) TextDecoration.LineThrough else null,
-                    color = if (e.hecho) c.onSurfaceVariant else c.onSurface)
-                Text(grupoCorto(e.grupo), style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
-                // Lista inteligente: dónde sale más barato esta semana.
-                masBaratas[e.id]?.let { m ->
-                    Text("Más barato en ${grupoCorto(m.grupo)}: " + (unitarioCorto(m) ?: (importe(m.precioCentimos!! / 100.0) + " CUP")),
-                        style = MaterialTheme.typography.labelMedium, color = c.secondary)
-                }
-                noDisponibles[Triple(e.grupoId, e.mensajeIdOrigen, e.indice)]?.let { m ->
-                    Text(if (m == "AGOTADA") "Agotado" else "Ya no disponible: el anuncio se borró",
-                        style = MaterialTheme.typography.labelMedium, color = c.error)
-                }
-            }
-            e.precioCentimos?.let {
-                Text(importe(it * e.unidades / 100.0) + " " + (e.moneda ?: ""),
-                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = CIFRAS))
-            }
-            IconButton(onClick = { alcance.launch { app.compras.unidades(e.id, e.unidades + 1); recargar() } }) {
-                Icon(Iconos.Mas, "Una unidad más", Modifier.size(18.dp))
-            }
-            IconButton(onClick = { alcance.launch { app.compras.quitar(e.id); recargar() } }) {
-                Icon(Iconos.Cerrar, "Quitar de la lista", Modifier.size(18.dp))
-            }
-        }
+        FilaDeLista(e, mod,
+            masBarata = masBaratas[e.id],
+            noDisponible = noDisponibles[Triple(e.grupoId, e.mensajeIdOrigen, e.indice)],
+            alMarcar = { v ->
+                if (v && lista.all { it.id == e.id || it.hecho }) lluvia++
+                alcance.launch { app.compras.marcar(e.id, v); recargar() }
+            },
+            alSumar = { alcance.launch { app.compras.unidades(e.id, e.unidades + 1); recargar() } },
+            alQuitar = { alcance.launch { app.compras.quitar(e.id); recargar() } })
     }
     // Total, quitar lo comprado y compartir (igual en los dos estilos; en el nuevo va fijo abajo).
     val totalLista: @Composable (Modifier) -> Unit = { mod ->
         Column(mod.fillMaxWidth(), horizontalAlignment = Alignment.End) {
             Text("Total estimado", style = MaterialTheme.typography.labelLarge, color = c.onSurfaceVariant)
             total.porMoneda.forEach { (m, v) ->
-                Text(importe(v) + " " + m, style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = CIFRAS), color = c.secondary)
+                androidx.compose.runtime.key(m) { Text(importeContando(v) + " " + m, style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = CIFRAS), color = c.secondary) }
             }
             // Todo junto en CUP y en USD, con la tasa que se use.
             val tasa = Conversion.tasaUsdLista()
@@ -119,7 +101,7 @@ fun PantallaLista(app: ArvikoApp, modifier: Modifier = Modifier) {
                     runCatching {
                         contexto.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, texto), "Compartir lista"))
                     }
-                }) { Icon(Iconos.Compartir, null, Modifier.size(18.dp)); Text("  Compartir") }
+                }, modifier = Modifier.hundir()) { Icon(Iconos.Compartir, null, Modifier.size(18.dp)); Text("  Compartir") }
             }
         }
     }
@@ -145,7 +127,7 @@ fun PantallaLista(app: ArvikoApp, modifier: Modifier = Modifier) {
                         Column(Modifier.padding(horizontal = 8.dp)) {
                             cosas.forEachIndexed { i, e ->
                                 if (i > 0) HorizontalDivider(color = c.outlineVariant)
-                                filaLista(e, Modifier)
+                                androidx.compose.runtime.key(e.id) { filaLista(e, Modifier) }
                             }
                         }
                     }
@@ -166,5 +148,56 @@ fun PantallaLista(app: ArvikoApp, modifier: Modifier = Modifier) {
         Column(Modifier.heightIn(max = 260.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 10.dp)) { totalLista(Modifier) }
     }
+    LluviaMonedas(lluvia, Modifier.matchParentSize())
+    }
+}
+
+/** El total cuenta hasta el valor nuevo cuando cambia; al abrir la lista sale ya puesto. */
+@Composable
+private fun importeContando(v: Double): String {
+    val animado by androidx.compose.animation.core.animateFloatAsState(v.toFloat(),
+        if (sinAnimaciones()) androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween(500), label = "total")
+    return importe(if (animado == v.toFloat()) v else Math.round(animado).toDouble())
+}
+
+@Composable
+internal fun FilaDeLista(e: ElementoListaEntidad, mod: Modifier = Modifier, masBarata: arviko.datos.FilaOferta? = null,
+                         noDisponible: String? = null, alMarcar: (Boolean) -> Unit, alSumar: () -> Unit, alQuitar: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    // Con la casilla y los dos botones, en menos de 400 el nombre se queda sin sitio junto al precio.
+    val apilar = anchoEnLetras() < 400f
+    val precio: @Composable () -> Unit = {
+        e.precioCentimos?.let {
+            Text(importe(it * e.unidades / 100.0) + " " + (e.moneda ?: ""),
+                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = CIFRAS))
+        }
+    }
+    Row(mod.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(e.hecho, alMarcar)
+        Column(Modifier.weight(1f)) {
+            val trazo = androidx.compose.animation.core.animateFloatAsState(if (e.hecho) 1f else 0f,
+                if (sinAnimaciones()) androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween(350), label = "tachar")
+            var medida by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
+            Text((if (e.unidades > 1) "${e.unidades} × " else "") + nombreProducto(e.producto),
+                style = MaterialTheme.typography.titleMedium,
+                onTextLayout = { medida = it },
+                modifier = Modifier.tachado({ trazo.value }, { medida }, c.onSurfaceVariant)
+                    .semantics { if (e.hecho) stateDescription = "Comprado" },
+                color = if (e.hecho) c.onSurfaceVariant else c.onSurface)
+            if (apilar) precio()
+            Text(grupoCorto(e.grupo), style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
+            // Lista inteligente: dónde sale más barato esta semana.
+            masBarata?.let { m ->
+                Text("Más barato en ${grupoCorto(m.grupo)}: " + (unitarioCorto(m) ?: (importe(m.precioCentimos!! / 100.0) + " CUP")),
+                    style = MaterialTheme.typography.labelMedium, color = c.secondary)
+            }
+            noDisponible?.let { m ->
+                Text(if (m == "AGOTADA") "Agotado" else "Ya no disponible: el anuncio se borró",
+                    style = MaterialTheme.typography.labelMedium, color = c.error)
+            }
+        }
+        if (!apilar) precio()
+        IconButton(onClick = alSumar) { Icon(Iconos.Mas, "Una unidad más", Modifier.size(18.dp)) }
+        IconButton(onClick = alQuitar) { Icon(Iconos.Cerrar, "Quitar de la lista", Modifier.size(18.dp)) }
     }
 }

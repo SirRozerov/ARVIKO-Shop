@@ -77,14 +77,32 @@ fun PantallaImportar(app: ArvikoApp, modifier: Modifier = Modifier) {
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Button(onClick = { selector.launch(arrayOf("application/json", "text/plain", "*/*")) }, enabled = !trabajando,
-            modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(16.dp)) {
+            modifier = Modifier.hundir().fillMaxWidth().height(52.dp), shape = RoundedCornerShape(16.dp)) {
             Icon(Iconos.Importar, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("Elegir result.json")
         }
         }
-        if (trabajando) ProgresoTarea(tareas)
-        tareas.mensaje?.let { Bloque("Resultado", null) { Text(it, style = MaterialTheme.typography.bodyMedium) } }
+        if (trabajando) {
+            ProgresoTarea(tareas)
+            tareas.progreso?.let { OfertasCayendo((it * 20).toInt(), Modifier.align(Alignment.CenterHorizontally)) }
+        }
+        tareas.mensaje?.let {
+            Bloque("Resultado", null) {
+                tareas.importadas?.let { (n, cuando) -> ResumenLeidas(n, "import$cuando", "ofertas importadas") }
+                Text(it, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
     }
     tareas.preguntarCiudad?.let { (id, nombre, sugerencia) ->
         DialogoCiudad(nombre, null, sugerencia, alCerrar = { tareas.cerrarPreguntaCiudad() }) { tareas.ciudadElegida(id, it) }
+    }
+}
+
+/** Palomita y número que sube al terminar de importar o leer. */
+@Composable
+internal fun ResumenLeidas(n: Int, clave: String, texto: String) {
+    val c = MaterialTheme.colorScheme
+    Row(Modifier.padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Palomita(clave, c.secondary)
+        Text("${contando(n, "n$clave")} $texto", style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = CIFRAS))
     }
 }

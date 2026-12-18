@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 package arviko.app.telegram
 
+import arviko.app.ui.hundir
 import android.content.Context
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -127,6 +128,7 @@ object Telegram {
     var porcentaje by mutableStateOf(0f); private set
     var resultado by mutableStateOf<String?>(null); private set
     var errorLectura by mutableStateOf<String?>(null); private set
+    var nuevosLeidos by mutableStateOf<Int?>(null); private set
 
     /** Al abrir la app: si hay sesión y grupos elegidos y pasaron más de 15 minutos, lee lo nuevo sola. */
     fun alAbrir(app: ArvikoApp) {
@@ -152,7 +154,7 @@ object Telegram {
      */
     fun lanzar(app: ArvikoApp, tg: ClienteTelegram, gruposConocidos: List<ClienteTelegram.GrupoTg>?) {
         if (leyendo != null) return
-        leyendo = "Preparando…"; porcentaje = 0f; errorLectura = null
+        leyendo = "Preparando…"; porcentaje = 0f; errorLectura = null; nuevosLeidos = null
         ServicioLectura.iniciar(app)
         alcanceApp.launch {
             // Si se está recalculando, se espera a que termine (no pelean por la base).
@@ -364,6 +366,7 @@ object Telegram {
             }
         }
         prefs.edit().putLong("ultima", Instant.now().epochSecond).putBoolean("leer_antiguo", false).apply()
+        nuevosLeidos = nuevosDe.values.sum()
         resultado = "Al día. " + resumen.joinToString(" · ")
         app.tareas.avisarCambios()
         app.tareas.revisarAlertas()
@@ -605,6 +608,7 @@ object Telegram {
                                 Column(Modifier.padding(12.dp)) {
                                     // ARVIKO baila mientras lee tus grupos.
                                     arviko.app.ui.Mascota(arviko.app.ui.Escena.BAILE, 72.dp, Modifier.align(Alignment.CenterHorizontally))
+                                    arviko.app.ui.OfertasCayendo((porcentaje * 20).toInt(), Modifier.align(Alignment.CenterHorizontally))
                                     Text(textoLectura, style = MaterialTheme.typography.bodyMedium, color = c.onSecondaryContainer)
                                     LinearProgressIndicator(progress = { porcentaje }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
                                     Text("Puedes cambiar de pantalla o salir de la app: la lectura sigue y lo nuevo aparece en Buscar.",
@@ -612,9 +616,12 @@ object Telegram {
                                 }
                             }
                         } else (errorLectura ?: resultado ?: progreso)?.let {
+                            if (errorLectura == null && resultado != null) nuevosLeidos?.let { n ->
+                                Column(Modifier.padding(top = 12.dp)) { arviko.app.ui.ResumenLeidas(n, "leidas$ultima", "mensajes nuevos") }
+                            }
                             Text(it, style = MaterialTheme.typography.bodySmall, color = c.secondary, modifier = Modifier.padding(top = 12.dp))
                         }
-                        Button(enabled = !trabajando && leyendo == null && elegidos.isNotEmpty(), modifier = Modifier.fillMaxWidth().padding(top = 14.dp).height(52.dp),
+                        Button(enabled = !trabajando && leyendo == null && elegidos.isNotEmpty(), modifier = Modifier.hundir().fillMaxWidth().padding(top = 14.dp).height(52.dp),
                             shape = RoundedCornerShape(16.dp), onClick = {
                                 pedirAvisos()
                                 lanzar(app, tg, grupos.ifEmpty { null })
@@ -743,7 +750,7 @@ object Telegram {
                     }
                 }) else null)
             Button(onClick = alEnviar, enabled = !trabajando && valor.isNotBlank(), shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(52.dp)) { Text(if (trabajando) "Un momento…" else boton) }
+                modifier = Modifier.hundir().fillMaxWidth().padding(top = 8.dp).height(52.dp)) { Text(if (trabajando) "Un momento…" else boton) }
         }
     }
 

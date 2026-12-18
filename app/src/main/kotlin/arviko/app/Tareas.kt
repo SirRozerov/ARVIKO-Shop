@@ -33,6 +33,7 @@ class Tareas(private val app: ArvikoApp) {
     /** 0..1, o null si no se sabe. */
     var progreso by mutableStateOf<Float?>(null); private set
     var mensaje by mutableStateOf<String?>(null); private set
+    var importadas by mutableStateOf<Pair<Int, Long>?>(null); private set
     /** Grupo recién importado sin ciudad: Importar pregunta cuál es (id, nombre, sugerencia). */
     var preguntarCiudad by mutableStateOf<Triple<Long, String, String?>?>(null)
 
@@ -61,7 +62,7 @@ class Tareas(private val app: ArvikoApp) {
 
     fun importar(contexto: Context, uri: Uri) {
         if (trabajando) return
-        trabajando = true; mensaje = null; progreso = null; etapa = "Comprobando el archivo…"
+        trabajando = true; mensaje = null; importadas = null; progreso = null; etapa = "Comprobando el archivo…"
         alcance.launch {
             val leidos = AtomicLong(0)
             var pasada = 0
@@ -79,6 +80,7 @@ class Tareas(private val app: ArvikoApp) {
                 }
                 if (!r.yaImportado && app.db.dao().grupo(r.grupoId)?.ciudad == null)
                     preguntarCiudad = Triple(r.grupoId, r.grupo, arviko.motor.tendencias.Ciudades.sugerir(r.grupo))
+                if (!r.yaImportado) importadas = r.ofertas to System.currentTimeMillis()
                 if (r.yaImportado) r.avisos.joinToString("\n")
                 else buildString {
                     appendLine("Grupo: ${r.grupo}")

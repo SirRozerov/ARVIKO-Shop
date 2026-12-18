@@ -43,6 +43,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -85,7 +86,8 @@ private fun Flecha(cambio: Double?) {
         cambio > 0 -> "▲ ${String.format(ES, "%.1f", cambio)} %" to a.medicamentoTexto
         else -> "▼ ${String.format(ES, "%.1f", -cambio)} %" to c.secondary
     }
-    Text(txt, style = MaterialTheme.typography.labelLarge, color = color)
+    Text(txt, style = MaterialTheme.typography.labelLarge, color = color,
+        modifier = if (Tasas.esIgual(cambio)) Modifier else Modifier.llegando(if (cambio > 0) 1 else -1))
 }
 
 /** Texto de respaldo: cuántos anuncios y de qué días. */
@@ -202,6 +204,16 @@ fun GraficoSerie(puntos: List<Pair<Long, Double?>>, modifier: Modifier = Modifie
     // Animación al entrar: la línea se dibuja de izquierda a derecha.
     val avance = remember(puntos) { androidx.compose.animation.core.Animatable(0f) }
     LaunchedEffect(puntos) { if (Animaciones.reducir) avance.snapTo(1f) else avance.animateTo(1f, androidx.compose.animation.core.tween(700)) }
+    val quieta = sinAnimaciones()
+    val latido = remember(puntos) { androidx.compose.animation.core.Animatable(1f) }
+    LaunchedEffect(puntos) {
+        if (quieta) return@LaunchedEffect
+        kotlinx.coroutines.delay(750)
+        repeat(2) { latido.snapTo(0f); latido.animateTo(1f, androidx.compose.animation.core.tween(600)) }
+    }
+    // Posición del día elegido en fracciones del lienzo, para que el marcador se deslice de un día a otro.
+    val marca = remember(puntos) { androidx.compose.animation.core.Animatable(Offset.Zero, Offset.VectorConverter) }
+    var marcaPuesta by remember(puntos) { mutableStateOf(false) }
     Column(modifier) {
         if (valores.isEmpty()) {
             Text("Sin anuncios en estos días.", style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
@@ -213,6 +225,13 @@ fun GraficoSerie(puntos: List<Pair<Long, Double?>>, modifier: Modifier = Modifie
         val bajo = medio - rango * 0.65
         val alto = medio + rango * 0.65
         val sel = elegido?.let { puntos.getOrNull(it) }
+        LaunchedEffect(elegido, bajo, alto) {
+            val i = elegido
+            val v = i?.let { puntos.getOrNull(it)?.second }
+            if (i == null || v == null) { marcaPuesta = false; return@LaunchedEffect }
+            val destino = Offset(if (puntos.size == 1) 0.5f else i / (puntos.size - 1f), (1 - (v - bajo) / (alto - bajo)).toFloat())
+            if (quieta || !marcaPuesta) { marca.snapTo(destino); marcaPuesta = true } else marca.animateTo(destino, androidx.compose.animation.core.tween(220))
+        }
         // FlowRow: si la letra es muy grande, el día elegido baja a su propia línea en vez de partirse letra a letra.
         androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
             itemVerticalAlignment = Alignment.CenterVertically, verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -279,11 +298,13 @@ fun GraficoSerie(puntos: List<Pair<Long, Double?>>, modifier: Modifier = Modifie
             dibujar(puntos, linea, conArea = true)
             // Último dato y el elegido, marcados.
             puntos.indexOfLast { it.second != null }.takeIf { it >= 0 && avance.value >= 1f }?.let { i ->
-                drawCircle(linea, 8f, Offset(x(i), y(puntos[i].second!!)))
+                val punto = Offset(x(i), y(puntos[i].second!!))
+                val t = latido.value
+                if (t < 1f) drawCircle(linea.copy(alpha = 0.5f * (1f - t)), 8f + 26f * t, punto)
+                drawCircle(linea, 8f, punto)
             }
-            elegido?.let { i ->
-                val v = puntos.getOrNull(i)?.second ?: return@let
-                val p = Offset(x(i), y(v))
+            if (marcaPuesta) {
+                val p = Offset(marca.value.x * size.width, marca.value.y * size.height)
                 drawLine(linea.copy(alpha = 0.4f), Offset(p.x, 0f), Offset(p.x, size.height), 2f)
                 drawCircle(linea.copy(alpha = 0.25f), 22f, p); drawCircle(linea, 10f, p)
             }
@@ -354,16 +375,18 @@ fun PantallaTendencias(app: ArvikoApp, modifier: Modifier = Modifier) {
             }
         }
         if (nuevo) item {
-            // Cuadros de divisas: valor grande, cambio de la semana y una minigráfica. Tocar uno muestra su gráfica abajo.
-            val lista = arviko.datos.RepositorioTendencias.DIVISAS
-            val cuadro: @Composable (String, String, Modifier) -> Unit = { corto, canonico, m ->
-                CuadroDivisa(corto, cuadros[canonico], elegido = divisa == canonico, modifier = m) { divisa = canonico }
+            androidx.compose.foundation.layout.Box(Modifier.enCascada(0)) {
+                // Cuadros de divisas: valor grande, cambio de la semana y una minigráfica. Tocar uno muestra su gráfica abajo.
+                val lista = arviko.datos.RepositorioTendencias.DIVISAS
+                val cuadro: @Composable (String, String, Modifier) -> Unit = { corto, canonico, m ->
+                    CuadroDivisa(corto, cuadros[canonico], elegido = divisa == canonico, modifier = m) { divisa = canonico }
+                }
+                if (pocoAncho()) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { lista.forEach { (k, v) -> cuadro(k, v, Modifier.fillMaxWidth()) } }
+                else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { lista.forEach { (k, v) -> cuadro(k, v, Modifier.weight(1f)) } }
             }
-            if (pocoAncho()) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { lista.forEach { (k, v) -> cuadro(k, v, Modifier.fillMaxWidth()) } }
-            else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { lista.forEach { (k, v) -> cuadro(k, v, Modifier.weight(1f)) } }
         }
         item {
-            Bloque(if (nuevo) arviko.datos.RepositorioTendencias.DIVISAS.firstOrNull { it.second == divisa }?.first?.let { "Gráfica del $it" } ?: "Divisas" else "Divisas", Iconos.Pago) {
+            Bloque(if (nuevo) arviko.datos.RepositorioTendencias.DIVISAS.firstOrNull { it.second == divisa }?.first?.let { "Gráfica del $it" } ?: "Divisas" else "Divisas", Iconos.Pago, Modifier.enCascada(1)) {
                 if (!nuevo) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(arviko.datos.RepositorioTendencias.DIVISAS) { (corto, canonico) ->
                         FilterChip(divisa == canonico, { divisa = canonico }, { Text(corto) })
@@ -384,7 +407,7 @@ fun PantallaTendencias(app: ArvikoApp, modifier: Modifier = Modifier) {
         // Estilo nuevo: el producto que más bajó, en grande, y un consejo de ARVIKO.
         if (nuevo && bajada != null) item {
             val s = destacado?.let(::enUnidadElegida)
-            Bloque(nombreProducto(bajada.producto), Iconos.Tendencias) {
+            Bloque(nombreProducto(bajada.producto), Iconos.Tendencias, Modifier.enCascada(2)) {
                 val k = if (bajada.unidad.endsWith("kg") && Peso.librasEnListas) Peso.KG_POR_LB else 1.0
                 val unidad = if (k != 1.0) bajada.unidad.replace("kg", "lb") else bajada.unidad
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -406,7 +429,7 @@ fun PantallaTendencias(app: ArvikoApp, modifier: Modifier = Modifier) {
             }
         }
         item {
-            Bloque("Esta semana frente a la anterior", Iconos.Tendencias) {
+            Bloque("Esta semana frente a la anterior", Iconos.Tendencias, Modifier.enCascada(3)) {
                 val l = cambios
                 when {
                     l == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -454,7 +477,7 @@ private fun enUnidadElegida(s: SerieProducto): SerieProducto {
 }
 
 @Composable
-private fun ResumenSerie(titulo: String, serie: SerieProducto) {
+internal fun ResumenSerie(titulo: String, serie: SerieProducto) {
     val s = enUnidadElegida(serie)
     val r = s.referencia
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -474,7 +497,7 @@ private fun ResumenSerie(titulo: String, serie: SerieProducto) {
 
 /** Estilo nuevo: cuadro de una divisa con su valor de referencia, el cambio de la semana y una minigráfica. */
 @Composable
-private fun CuadroDivisa(nombre: String, serie: SerieProducto?, elegido: Boolean, modifier: Modifier, alElegir: () -> Unit) {
+internal fun CuadroDivisa(nombre: String, serie: SerieProducto?, elegido: Boolean, modifier: Modifier, alElegir: () -> Unit) {
     val c = MaterialTheme.colorScheme
     val r = serie?.referencia
     val cambio = serie?.let { Tasas.cambio(it.semanaAnterior, it.semanaActual) }

@@ -45,11 +45,11 @@ fun LogoArviko(tamano: Dp, modifier: Modifier = Modifier) {
 
 /** Pastilla pequeña con icono: avisos y datos de una oferta. */
 @Composable
-fun Etiqueta(texto: String, icono: ImageVector?, fondo: Color, color: Color) {
+fun Etiqueta(texto: String, icono: ImageVector?, fondo: Color, color: Color, modIcono: Modifier = Modifier) {
     Surface(shape = RoundedCornerShape(50), color = fondo, contentColor = color) {
         Row(Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            if (icono != null) Icon(icono, contentDescription = null, modifier = Modifier.size(14.dp))
+            if (icono != null) Icon(icono, contentDescription = null, modifier = modIcono.size(14.dp))
             Text(texto, style = MaterialTheme.typography.labelMedium)
         }
     }

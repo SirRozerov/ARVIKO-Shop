@@ -109,7 +109,7 @@ fun GuiaComoFunciona(pantalla: String, pasos: List<PasoGuia>, alCerrar: () -> Un
             }
         },
         confirmButton = {
-            FilledTonalButton(onClick = { if (ultimo) alCerrar() else i++ }, modifier = Modifier.heightIn(min = 48.dp)) {
+            FilledTonalButton(onClick = { if (ultimo) alCerrar() else i++ }, modifier = Modifier.hundir().heightIn(min = 48.dp)) {
                 Text(if (ultimo) "Entendido" else "Siguiente")
             }
         },

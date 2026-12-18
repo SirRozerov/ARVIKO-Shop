@@ -84,7 +84,7 @@ fun MejorPrecio(f: FilaOferta, alAbrir: () -> Unit, modifier: Modifier = Modifie
     val verde = verdeAhorro()
     val c = MaterialTheme.colorScheme
     Surface(color = c.secondaryContainer, contentColor = c.onSecondaryContainer, shape = RoundedCornerShape(20.dp),
-        modifier = modifier.fillMaxWidth().clickable(onClickLabel = "Ver la oferta", onClick = alAbrir)
+        modifier = modifier.fillMaxWidth().saltoDeEntrada("mejor${f.ofertaId}").brillo("mejor${f.ofertaId}").clickable(onClickLabel = "Ver la oferta", onClick = alAbrir)
             .clearAndSetSemantics { contentDescription = "Mejor precio: ${f.producto}, ${precioPrincipal(f)}, en ${grupoCorto(f.grupo)}, ${fechaRelativa(f)}" }) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Mascota(Escena.SORPRESA, 60.dp)
@@ -133,7 +133,7 @@ fun FilaCompacta(f: FilaOferta, maximo: Double?, esMejor: Boolean, alAbrir: () -
                     val marcaNivel = nivel == arviko.motor.tendencias.NivelPrecio.BARATO || nivel == arviko.motor.tendencias.NivelPrecio.CARO
                     if (bajo || nueva || marcaNivel || posiblementeVendido(f)) androidx.compose.foundation.layout.FlowRow(Modifier.padding(vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         val a = LocalAvisos.current
-                        if (bajo) Etiqueta("Bajó", Iconos.Abajo, verde.copy(alpha = 0.16f), verde)
+                        if (bajo) Etiqueta("Bajó", Iconos.Abajo, verde.copy(alpha = 0.16f), verde, Modifier.caidaRebote("bajo${f.ofertaId}"))
                         if (nueva) Etiqueta("Nuevo hoy", null, c.secondaryContainer, c.onSecondaryContainer)
                         EtiquetaNivel(nivel)
                         if (posiblementeVendido(f)) Etiqueta("¿Vendido?", null, a.dudosoFondo, a.dudosoTexto)
@@ -176,7 +176,7 @@ fun TarjetaProbarEstilo(app: ArvikoApp) {
             }
             androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = { app.ajustes.estiloOfrecido = true; ver = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("No, gracias") }
-                Button(onClick = { Estilo.elegir(app, true); ver = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Probarlo") }
+                Button(onClick = { Estilo.elegir(app, true); ver = false }, modifier = Modifier.hundir().heightIn(min = 48.dp)) { Text("Probarlo") }
             }
         }
     }
@@ -187,10 +187,12 @@ fun TarjetaProbarEstilo(app: ArvikoApp) {
 fun AvanceCompra(hechos: Int, total: Int, modifier: Modifier = Modifier) {
     if (total == 0) return
     val c = MaterialTheme.colorScheme
+    val avance by androidx.compose.animation.core.animateFloatAsState((hechos.toFloat() / total).coerceIn(0f, 1f),
+        if (sinAnimaciones()) androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween(500), label = "avance")
     Column(modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
         Text("$hechos de $total comprados", style = MaterialTheme.typography.labelLarge, color = c.onSurfaceVariant)
         Box(Modifier.padding(top = 6.dp).fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(c.surfaceContainerHighest)) {
-            Box(Modifier.fillMaxWidth((hechos.toFloat() / total).coerceIn(0f, 1f)).height(10.dp).clip(RoundedCornerShape(5.dp)).background(c.secondary))
+            Box(Modifier.fillMaxWidth(avance).height(10.dp).clip(RoundedCornerShape(5.dp)).background(c.secondary))
         }
     }
 }

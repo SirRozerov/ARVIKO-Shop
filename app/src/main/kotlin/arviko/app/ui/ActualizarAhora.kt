@@ -111,10 +111,10 @@ fun ActualizarAhora(version: String, alWeb: () -> Unit, alCerrar: () -> Unit) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 val ancho = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 when (p) {
-                    is PasoActualizar.Listo -> Button(onClick = { if (abrirDescarga(c, p.apk.url)) alCerrar() }, modifier = ancho) {
+                    is PasoActualizar.Listo -> Button(onClick = { if (abrirDescarga(c, p.apk.url)) alCerrar() }, modifier = ancho.hundir()) {
                         Text("Descargar ${mb(p.apk.bytes)}")
                     }
-                    is PasoActualizar.Fallo -> Button(onClick = { alWeb(); alCerrar() }, modifier = ancho) { Text("Ir a la página web") }
+                    is PasoActualizar.Fallo -> Button(onClick = { alWeb(); alCerrar() }, modifier = ancho.hundir()) { Text("Ir a la página web") }
                     else -> {}
                 }
                 if (p is PasoActualizar.Listo) TextButton(onClick = { copiar(c, p.apk.sha256) }, modifier = ancho) { Text("Copiar la huella") }
