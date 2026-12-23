@@ -3,6 +3,8 @@ package arviko.datos
 import arviko.datos.entidades.AlertaEntidad
 import arviko.datos.entidades.ElementoListaEntidad
 import arviko.datos.entidades.OfertaOcultaEntidad
+import arviko.motor.busqueda.Orden
+import arviko.motor.modelo.DiaCuba
 import java.time.Instant
 
 /** Una alerta que se cumple con una oferta concreta. */
@@ -24,40 +26,51 @@ class RepositorioCompras(
         precioCentimos = f.precioCentimos, moneda = f.moneda, grupo = f.grupo, creadoEn = ahora().epochSecond))
 
     suspend fun lista() = dao.lista()
+    /** Enlace de Telegram de cada cosa de la lista (por id). No sale si el anuncio ya no existe o su grupo no da enlaces a mensajes. */
+    suspend fun enlaces(): Map<Long, String> = dao.origenesDeLista().mapNotNull { o ->
+        RepositorioOfertas.enlaceTelegram(o.chatIdOrigen, o.tipoOrigen, o.mensajeIdOrigen)?.let { o.listaId to it }
+    }.toMap()
     /** Añade la oferta o, si ya estaba, la quita. Devuelve true si queda en la lista. */
     suspend fun alternar(f: FilaOferta): Boolean =
         if (dao.quitarDeListaPorOferta(f.grupoId, f.mensajeIdOrigen, f.indice) > 0) false else { anadir(f); true }
     suspend fun clavesEnLista() = dao.lista().map { Triple(it.grupoId, it.mensajeIdOrigen, it.indice) }.toSet()
     suspend fun marcar(id: Long, hecho: Boolean) = dao.marcarHecho(id, hecho)
     suspend fun unidades(id: Long, n: Int) = dao.fijarUnidades(id, n.coerceIn(1, 99))
+    /** Suma o resta unidades en la propia base: dos toques seguidos no se pisan aunque la pantalla aún no se haya recargado. Nunca baja de 1 ni borra. */
+    suspend fun cambiarUnidades(id: Long, delta: Int) = dao.sumarUnidades(id, delta)
     suspend fun quitar(id: Long) = dao.quitarDeLista(id)
+    /** Deshacer de la ✕: vuelve con su id, cantidad, marca de comprado y fecha, así que sale en su mismo sitio. */
+    suspend fun restaurar(e: ElementoListaEntidad) = dao.insertarEnLista(e)
     suspend fun quitarHechos() = dao.quitarHechos()
 
     /**
      * Lista inteligente: para cada producto de la lista, la oferta más barata de los últimos 7 días
      * (mismo producto, CUP, sin precios dudosos ni agotados). Se compara por precio por unidad de
-     * peso/volumen cuando lo hay; si no, por precio. Solo sale si es más barata que la guardada.
+     * peso/volumen cuando lo hay; si no dice cantidad, solo con las que tampoco la dicen. Solo sale si es más barata que la guardada.
      */
-    suspend fun masBaratas(lista: List<ElementoListaEntidad>, hoyDia: Long = ahora().epochSecond / 86_400): Map<Long, FilaOferta> {
+    suspend fun masBaratas(lista: List<ElementoListaEntidad>, hoyDia: Long = DiaCuba.de(ahora().epochSecond).toEpochDay()): Map<Long, FilaOferta> {
         val salida = mutableMapOf<Long, FilaOferta>()
         val actuales = mutableMapOf<String, List<FilaOferta>>()
         for (e in lista.filter { !it.hecho && it.precioCentimos != null }) {
-            val filas = actuales.getOrPut(e.producto) {
-                dao.buscarOfertas(null, e.producto, null, "CUP", null, null, hoyDia - 6, null, false, null, 500)
+            // Se busca aparte: el anuncio propio puede tener más de 7 días y no estar entre las recientes.
+            val propia = dao.cantidadDe(e.grupoId, e.mensajeIdOrigen, e.indice) ?: continue
+            val orden = (if (propia.precioUnitario != null) Orden.PRECIO_UNITARIO else Orden.PRECIO).name
+            val filas = actuales.getOrPut(e.producto + "#" + orden) {
+                dao.buscarOfertas(null, e.producto, null, "CUP", null, null, hoyDia - 6, null, false, null, 500, orden = orden)
                     .filter { !it.precioDudoso && it.precioCentimos != null }
             }
-            val propia = filas.firstOrNull { it.grupoId == e.grupoId && it.mensajeIdOrigen == e.mensajeIdOrigen && it.indice == e.indice }
-            val mejor = if (propia?.precioUnitario != null) filas.filter { it.precioUnitario != null && it.unidadBase == propia.unidadBase }
+            val mejor = if (propia.precioUnitario != null) filas.filter { it.precioUnitario != null && it.unidadBase == propia.unidadBase }
                 .minByOrNull { it.precioUnitario!! }?.takeIf { it.precioUnitario!! < propia.precioUnitario * 0.98 }
-            else filas.minByOrNull { it.precioCentimos!! }?.takeIf { it.precioCentimos!! < e.precioCentimos!! * 0.98 && (e.moneda ?: "CUP") == "CUP" }
+            else filas.filter { it.cantidadBase == null }.minByOrNull { it.precioCentimos!! }?.takeIf { it.precioCentimos!! < e.precioCentimos!! * 0.98 && (e.moneda ?: "CUP") == "CUP" }
             if (mejor != null && !(mejor.grupoId == e.grupoId && mejor.mensajeIdOrigen == e.mensajeIdOrigen)) salida[e.id] = mejor
         }
         return salida
     }
 
     companion object {
-        fun total(lista: List<ElementoListaEntidad>): TotalLista {
-            val pendientes = lista.filter { !it.hecho }
+        /** [agotados]: ids de lo que ya no hay; no se cuenta en el total (igual que en la pantalla y en la foto de la lista). */
+        fun total(lista: List<ElementoListaEntidad>, agotados: Set<Long> = emptySet()): TotalLista {
+            val pendientes = lista.filter { !it.hecho && it.id !in agotados }
             val conPrecio = pendientes.filter { it.precioCentimos != null }
             val porMoneda = conPrecio.groupBy { it.moneda ?: "?" }
                 .mapValues { (_, l) -> l.sumOf { it.precioCentimos!! * it.unidades } / 100.0 }
@@ -105,11 +118,11 @@ class RepositorioCompras(
     suspend fun revisarAlertas(): List<AvisoAlerta> {
         val avisos = mutableListOf<AvisoAlerta>()
         for (a in dao.alertas()) {
-            val desdeDia = a.revisadaHasta / 86_400
+            val desdeDia = DiaCuba.de(a.revisadaHasta).toEpochDay()
             val filas = dao.buscarOfertas(null, a.producto, null, null, null, null, desdeDia, null, false, null, 2_000,
-                incluirCompras = true)
+                incluirCompras = true, orden = (if (a.sentido == "BAJA") Orden.PRECIO else Orden.PRECIO_DESC).name)
                 .filter { it.tipo == a.tipo && (it.moneda == null || it.moneda == "CUP") && !it.precioDudoso }
-                .filter { (it.fechaHoraUtc ?: (it.fechaDia ?: 0) * 86_400) > a.revisadaHasta }
+                .filter { (it.fechaHoraUtc ?: it.fechaDia?.let(DiaCuba::inicio) ?: 0) > a.revisadaHasta }
             val candidatas = filas.mapNotNull { f ->
                 val v = if (a.porUnidad) f.precioUnitario else f.precioCentimos?.div(100.0)
                 v?.let { f to it }
@@ -138,7 +151,7 @@ class RepositorioCompras(
             appendLine()
             appendLine("${i + 1}. ${o.motivo}: ${o.producto}" + (o.precioCentimos?.let { " · " + formato(it / 100.0) } ?: " · sin precio"))
             dao.textoDe(o.grupoId, o.mensajeIdOrigen)?.takeIf { it.isNotBlank() }?.let { t ->
-                appendLine("   Oferta nº ${o.indice + 1} del anuncio:")
+                appendLine(if (o.indice >= 0) "   Oferta nº ${o.indice + 1} del anuncio:" else "   Texto del anuncio:")
                 t.take(1500).lines().forEach { appendLine("   | $it") }
             }
         }

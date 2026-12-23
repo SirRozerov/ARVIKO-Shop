@@ -102,7 +102,7 @@ class Corrector(
             "huebo" to "huevos", "huebos" to "huevos", "uevos" to "huevos",
             "lece" to "leche", "harin" to "harina", "frijoless" to "frijoles",
             "spaguetti" to "espagueti", "espaguetti" to "espagueti",
-            "refri" to "refrigerador",
+            "refri" to "refrigerador", "mause" to "mouse", "maus" to "mouse",
             // «fondos perdidos» no son «perritos» (salchichas): datos reales, 7 dic 2026.
             "perdidos" to "perdidos", "perdido" to "perdido", "perdida" to "perdida", "perdidas" to "perdidas",
         )

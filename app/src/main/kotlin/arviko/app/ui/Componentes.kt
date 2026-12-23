@@ -34,6 +34,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.layout.heightIn
 import arviko.app.R
 
 /** El logo aprobado, tal cual (solo se escala). */
@@ -46,28 +49,29 @@ fun LogoArviko(tamano: Dp, modifier: Modifier = Modifier) {
 /** Pastilla pequeña con icono: avisos y datos de una oferta. */
 @Composable
 fun Etiqueta(texto: String, icono: ImageVector?, fondo: Color, color: Color, modIcono: Modifier = Modifier) {
-    Surface(shape = RoundedCornerShape(50), color = fondo, contentColor = color) {
-        Row(Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically,
+    Surface(shape = RoundedCornerShape(8.dp), color = fondo, contentColor = color) {
+        Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            if (icono != null) Icon(icono, contentDescription = null, modifier = modIcono.size(14.dp))
-            Text(texto, style = MaterialTheme.typography.labelMedium)
+            if (icono != null) Icon(icono, contentDescription = null, modifier = modIcono.size(13.dp))
+            Text(texto, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium)
         }
     }
 }
 
-/** Título de pantalla con subtítulo opcional. */
+/** Título de pantalla del boceto: 22 sp negrita, cuenta pequeña al lado, acciones y «?» a la derecha. */
 @Composable
-fun Encabezado(titulo: String, modifier: Modifier = Modifier, subtitulo: String? = null, escena: Escena? = null, ayuda: Ayuda? = null) {
-    Row(modifier.padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+fun Encabezado(titulo: String, modifier: Modifier = Modifier, subtitulo: String? = null, escena: Escena? = null, ayuda: Ayuda? = null,
+               cuenta: String? = null, acciones: @Composable () -> Unit = {}) {
+    Row(modifier.padding(start = 8.dp, bottom = 6.dp).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            // heading(): TalkBack puede saltar de título en título.
-            Text(titulo, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.semantics { heading() })
-            if (subtitulo != null) Text(subtitulo, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            // Guía corta de la pantalla, contada por ARVIKO.
-            if (ayuda != null) BotonComoFunciona(ayuda, Modifier.padding(top = 2.dp))
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(titulo, fontSize = 22.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp, modifier = Modifier.semantics { heading() })
+                if (cuenta != null) Text(cuenta, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, bottom = 3.dp))
+            }
+            if (subtitulo != null) Text(subtitulo, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        // ARVIKO acompaña cada pantalla (Lista, Tendencias…).
-        if (escena != null) MascotaCabecera(escena, if (pocoAncho()) 48.dp else 64.dp)
+        acciones()
+        if (ayuda != null) BotonComoFunciona(ayuda)
     }
 }
 
@@ -97,7 +101,7 @@ fun MascotaCabecera(escena: Escena, tamano: Dp) {
 @Composable
 fun Bloque(titulo: String, icono: ImageVector?, modifier: Modifier = Modifier, contenido: @Composable () -> Unit) {
     // animateContentSize: al abrir o cerrar algo dentro, la tarjeta crece y encoge suave.
-    Card(modifier.fillMaxWidth().then(if (Animaciones.reducir) Modifier else Modifier.animateContentSize()), shape = RoundedCornerShape(24.dp),
+    Card(modifier.fillMaxWidth().then(if (Animaciones.reducir) Modifier else Modifier.animateContentSize()), shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),

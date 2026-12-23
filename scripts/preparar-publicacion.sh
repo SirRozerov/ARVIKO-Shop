@@ -18,6 +18,7 @@ rm -rf "$DESTINO/docs/correccion-x-y-variantes/antes" "$DESTINO/docs/correccion-
 rm -f "$DESTINO/CLAUDE.md" "$DESTINO/docs/PUBLICAR.md"          # instrucciones internas de trabajo
 # Bocetos de mascota y logos: herramientas locales (rutas de este equipo); las imágenes sí se publican.
 rm -f "$DESTINO"/docs/img/mascota-*.py "$DESTINO"/docs/img/logo-*.py "$DESTINO"/docs/img/icono-final.py "$DESTINO/docs/PENDIENTES-LUNES.md"
+rm -rf "$DESTINO/docs/bocetos-rediseno"                     # bocetos de diseño con nombres de grupos de ejemplo
 rm -rf "$DESTINO/docs/etapa-room"                           # registros con rutas de este equipo
 # Documentos internos de trabajo (informes, auditorías, diseño previo): no son para el público.
 rm -rf "$DESTINO/docs/INFORME-NOCTURNO.md" "$DESTINO/docs/AUDITORIA-BUSCADOR-COLON.md" "$DESTINO/docs/diseno" \

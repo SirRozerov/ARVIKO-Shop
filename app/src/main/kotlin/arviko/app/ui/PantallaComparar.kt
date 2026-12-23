@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import arviko.app.ArvikoApp
 import arviko.datos.ComparacionDatos
 import arviko.datos.FilaOferta
@@ -46,15 +47,15 @@ fun PantallaComparar(app: ArvikoApp, producto: String, alVolver: () -> Unit, mod
     LaunchedEffect(producto) { c = app.repositorio.comparar(producto) }
     val colores = MaterialTheme.colorScheme
 
-    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = LocalMargenBarra.current), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = alVolver) { Icon(Iconos.Atras, contentDescription = "Volver") }
                 Column(Modifier.padding(start = 4.dp).weight(1f)) {
                     Text("Comparar", style = MaterialTheme.typography.labelLarge, color = colores.onSurfaceVariant)
-                    Text(nombreProducto(producto), style = MaterialTheme.typography.headlineSmall)
+                    Text(nombreProducto(producto), fontSize = 22.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, letterSpacing = (-0.5).sp)
                 }
-                Mascota(Escena.BOLSA, 56.dp)
+                DibujoProducto(producto, categoriaDe(producto), lado = 48.dp)
             }
         }
         val comp = c
@@ -66,7 +67,8 @@ fun PantallaComparar(app: ArvikoApp, producto: String, alVolver: () -> Unit, mod
             else -> comp.grupos.forEach { g -> item { TablaGrupo(g) } }
         }
         if (comp != null && comp.noComparables.isNotEmpty()) item {
-            Text("${comp.noComparables.size} oferta(s) sin precio, moneda o cantidad: no se pueden comparar.",
+            Text(if (comp.noComparables.size == 1) "1 oferta sin precio, moneda o cantidad: no se puede comparar."
+                else "${comp.noComparables.size} ofertas sin precio, moneda o cantidad: no se pueden comparar.",
                 style = MaterialTheme.typography.bodySmall, color = colores.onSurfaceVariant)
         }
     }
@@ -77,10 +79,10 @@ internal fun TablaGrupo(g: GrupoComparacion) {
     val colores = MaterialTheme.colorScheme
     val minimo = g.filas.firstOrNull()?.precioUnitario
     val maximo = g.filas.mapNotNull { it.precioUnitario }.maxOrNull()
-    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
+    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = colores.surfaceContainer)) {
         Column(Modifier.padding(vertical = 8.dp)) {
-            Text("En ${g.moneda} por ${if (g.unidadBase == "kg") (if (Peso.librasEnListas) "libra" else "kg") else g.unidadBase}", style = MaterialTheme.typography.titleMedium,
+            Text("En ${g.moneda} por ${if (g.unidadBase == "kg") (if (Peso.librasEnListas) "libra" else "kg") else unidadNombre(g.unidadBase)}", style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             g.filas.forEachIndexed { i, f ->
                 if (i > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colores.outlineVariant)

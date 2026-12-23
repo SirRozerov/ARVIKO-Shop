@@ -112,7 +112,7 @@ fun Mascota(escena: Escena, tamano: Dp = 96.dp, modifier: Modifier = Modifier, e
 /** Fotogramas ya dibujados (32×32, unos 4 KB cada uno). Hay pocos: se guardan todos. */
 private val fotogramas = HashMap<Triple<Escena, Int, Int>, androidx.compose.ui.graphics.ImageBitmap>()
 
-private fun fotograma(escena: Escena, f: Int, paso: Int): androidx.compose.ui.graphics.ImageBitmap =
+internal fun fotograma(escena: Escena, f: Int, paso: Int): androidx.compose.ui.graphics.ImageBitmap =
     synchronized(fotogramas) {
         fotogramas.getOrPut(Triple(escena, f, paso)) {
             val px = HashMap<Long, Color>()

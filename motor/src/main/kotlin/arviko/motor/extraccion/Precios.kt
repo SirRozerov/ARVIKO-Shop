@@ -32,7 +32,7 @@ object Precios {
 
     // Tramos que nunca son precio.
     private val patronTelefono = Regex(
-        "(?:\\+?53[\\s-]?)?(?<!\\d)(?:5\\d{7}|\\d{4}[\\s-]\\d{4}|\\d{2}[\\s-]\\d{3}[\\s-]\\d{3}|\\d{3}[\\s-]\\d{2}[\\s-]\\d{3})(?!\\d)" +
+        "(?:\\+?53[\\s-]?)?(?<!\\d)(?:5\\d{7}|\\d{4}[\\s-]\\d{4}|(?<!\\p{L})\\d{2}[\\s-]\\d{3}[\\s-]\\d{3}|\\d{3}[\\s-]\\d{2}[\\s-]\\d{3})(?!\\d)" +
             "|(?<!\\d)\\d{8,}(?!\\d)" +
             // «54 890616», «5 3890616»: el móvil partido en dos (datos reales, 7 dic 2026).
             "|(?<![\\d.,])5\\d[\\s-]\\d{6}(?![\\d.,])|(?<![\\d.,])5[\\s-]\\d{7}(?![\\d.,])"
@@ -42,13 +42,14 @@ object Precios {
     private val patronAnio = Regex("\\b(?:modelo|del|ano|anio|version|desde el|en el)\\s+(?:19|20)\\d{2}\\b")
     private val patronPorcentaje = Regex("(?<![\\d.,])\\d+(?:[.,]\\d+)?\\s*%")
     private val patronEspecificacion = Regex(
-        "(?<![\\p{L}\\d.,])\\d+(?:[.,]\\d+)?\\s*(?:gb|tb|mb|mah|ah|wh|kwh?|kva|awg|hz|w|v|hp|mp|pulgadas|pulg|cm|mm|mts|metros|km|kms|pies|btu|toneladas?|amp|amperes|mg|mcg|dosis|tabletas?|tab|capsulas?|pcs|piezas)(?![\\p{L}])" +
-            "|(?<![\\p{L}\\d.,])\\d+\\s*/\\s*\\d+\\s*(?:gb)?(?![\\p{L}])"
+        "(?<![\\p{L}\\d.,])\\d+(?:[.,]\\d+)?\\s*(?:gb|tb|mb|mah|ma|ah|wh|kwh?|kva|awg|hz|w|v|hp|mp|pulgadas|pulg|cm|mm|mts|metros|km|kms|pies|btu|toneladas?|amp|amperes|mg|mcg|dosis|tabletas?|tab|capsulas?|pcs|piezas)(?![\\p{L}])" +
+            // «8/256» es una ficha; «900 / 500g 480» son dos presentaciones.
+            "|(?<![\\p{L}\\d.,])\\d+\\s*/\\s*\\d+(?!\\d)\\s*(?:gb)?(?![\\p{L}])(?!\\s*(?:kgs?|kilos?|g|grs?|gramos|lbs?|libras?|ml|l|lts?|litros?)(?![\\p{L}]))"
     )
     /** «de 10 a 11 muslos», «entre 9 y 10»: un recuento aproximado, no un precio. */
     private val patronRango = Regex("\\b(?:de|entre)\\s+\\d{1,2}\\s+(?:a|y)\\s+\\d{1,2}(?![\\d.,])")
-    /** «i5-1335u», «i7 12700h», «ryzen 5 5600x»: modelo de procesador; «pantalla 14»: medida. */
-    private val patronModelo = Regex("\\b(?:i[3579]|ryzen\\s*\\d)[\\s-]*\\d{3,5}[a-z]{0,2}\\b|\\b(?:iphone|galaxy\\s*[asmz]|redmi(?:\\s*note)?|note|poco\\s*[xfm])\\s*\\d{1,2}\\b|\\b(?:pantalla|display|monitor)\\s*(?:de\\s*)?\\d{1,2}(?:[.,]\\d)?\\b")
+    /** «i5-1335u», «i7 12700h», «ryzen 5 5600x»: modelo de procesador; «pantalla 14»: medida. En «cargador iphone 20 usd» el 20 es el precio. */
+    private val patronModelo = Regex("\\b(?:i[3579]|ryzen\\s*\\d)[\\s-]*\\d{3,5}[a-z]{0,2}\\b|\\b(?:iphone|galaxy\\s*[asmz]|redmi(?:\\s*note)?|note|poco\\s*[xfm])\\s*\\d{1,2}\\b(?!\\s*(?:usd|dolares|cup|mn|pesos|mlc|eur|euros?)\\b)|\\b(?:pantalla|display|monitor)\\s*(?:de\\s*)?\\d{1,2}(?:[.,]\\d)?\\b")
     /** «Windows 11», «Android 13», «Bluetooth 5.3», «USB 3.2», «Wi-Fi 6», «HDMI 2.1», «2x USB»: versiones y recuentos de ficha técnica. */
     private val patronVersion = Regex("\\b(?:windows|android|ios|bluetooth|usb|wi-?fi|hdmi|gen|ddr|lte|version|thunderbolt|displayport|rj)\\s*-?\\d+(?:[.,]\\d+)?\\b|(?<![\\p{L}\\d])\\d{1,2}x(?![\\p{L}\\d])")
     /** «a partir de 5 lb menos x 100 pesos»: un descuento o recargo, no el precio (datos reales, 7 dic 2026). */
@@ -70,7 +71,8 @@ object Precios {
         patronMoneda.findAll(texto).map { MONEDAS.getValue(it.groupValues[1]) to Tramo(it.range.first, it.range.last + 1) }.toList()
 
     fun tramosExcluidos(texto: String): List<Tramo> =
-        listOf(patronTelefono, patronFecha, patronHora, patronAnio, patronPorcentaje, patronEspecificacion, patronDiaDelMes, patronRango, patronModelo, patronVersion, patronMenos)
+        patronTelefono.findAll(texto).map { Tramo(it.range.first, it.range.last + 1) }.filterNot { Numeros.esPrecioConEspacios(texto, it) }.toList() +
+        listOf(patronFecha, patronHora, patronAnio, patronPorcentaje, patronEspecificacion, patronDiaDelMes, patronRango, patronModelo, patronVersion, patronMenos)
             .flatMap { p -> p.findAll(texto).map { Tramo(it.range.first, it.range.last + 1) } }
 
     private const val SERVICIO = "(?:domicilios?|envios?|mensajerias?|delivery|entregas?)"
@@ -91,7 +93,11 @@ object Precios {
      * «más de tres sacos $1900», «malta 240 o caja 5600». Se descartan solo si queda otro precio:
      * manda el de una unidad.
      */
-    private val patronMayor = Regex("\\b(?:por|x|la|el|o|y|en)\\s+(?:caja|cajas|saco|sacos|bulto|bultos|paca|pacas|mayor|mayoreo|cantidad)\\b[^\\n]{0,20}?\\$?\\s?\\d[\\d.,]*(?:\\s*c/u)?" +
+    private val patronMayor = Regex(
+        // «malta 250, caja de 24 5500», «aceite 2300, dos por 4400»: el lote va detrás del precio de una.
+        "(?<=[\\d,/)]\\s?)(?:la\\s+)?(?:caja|cajas|saco|sacos|bulto|bultos|paca|pacas|fardo|fardos)\\s+(?:de|x|con)\\s+\\d{1,3}(?!\\d)\\s*(?:[a-z]{1,12}\\s+)?(?:a\\s+|en\\s+)?\\$?\\s?\\d[\\d.,]*" +
+        "|(?<![\\p{L}\\d])(?:dos|tres|cuatro|cinco|seis|[2-6])\\s+(?:por|x|en)\\s+\\$?\\s?\\d{3}[\\d.,]*" +
+        "|\\b(?:por|x|la|el|o|y|en)\\s+(?:caja|cajas|saco|sacos|bulto|bultos|paca|pacas|mayor|mayoreo|cantidad)\\b[^\\n]{0,20}?\\$?\\s?\\d[\\d.,]*(?:\\s*c/u)?" +
         "|\\bmas de (?:\\d+|dos|tres|cuatro|cinco|seis|diez)\\s+[a-z]*\\s*\\$?\\s?\\d[\\d.,]*" +
         // «leche evaporada 950 a partir de 5 a 850»: el 850 es precio por cantidad (datos reales, 5 dic 2026).
         "|\\ba partir de (?:\\d+|dos|tres|cuatro|cinco|seis|diez)\\s*[a-z]*\\s+(?:a|en)\\s+\\$?\\s?\\d[\\d.,]*" +
@@ -103,7 +109,7 @@ object Precios {
         if (!haySERVICIO.containsMatchIn(texto)) emptyList()
         else patronRecargo.findAll(texto).map { Tramo(it.range.first, it.range.last + 1) }.toList()
 
-    private fun tramosMayor(texto: String): List<Tramo> =
+    internal fun tramosMayor(texto: String): List<Tramo> =
         patronMayor.findAll(texto).map { Tramo(it.range.first, it.range.last + 1) }.toList()
 
     private data class Candidato(val numero: NumeroDetectado, val puntuacion: Int, val moneda: Moneda?, val simboloDolar: Boolean)
@@ -139,7 +145,10 @@ object Precios {
         val maxPuntuacion = candidatos.maxOf { it.puntuacion }
         val mejores = candidatos.filter { it.puntuacion == maxPuntuacion }
         // Con pistas (moneda o introductor) gana el primero; sin pistas, el mayor número.
-        val elegido = if (maxPuntuacion >= 2) mejores.first() else mejores.maxBy { it.numero.valor }
+        // («detergente 1 kg 900 500 g 480»: el que va pegado a la primera cantidad es el suyo.)
+        val elegido = if (maxPuntuacion >= 2) mejores.first()
+            else mejores.firstOrNull { c -> ocupados.any { it.fin <= c.numero.tramo.inicio && texto.substring(it.fin, c.numero.tramo.inicio).none(Char::isLetterOrDigit) } }
+                ?: mejores.maxBy { it.numero.valor }
 
         val distintosConMoneda = candidatos.filter { it.puntuacion >= 4 }.map { it.numero.valor to it.moneda }.distinct()
         if (distintosConMoneda.size > 1) avisos += "varios precios en el mismo segmento: se toma el primero"

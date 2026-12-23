@@ -41,49 +41,50 @@ fun ModoTema.esOscuro(): Boolean = when (this) {
     ModoTema.SISTEMA -> isSystemInDarkTheme()
 }
 
-/** Estilo A, «Noche acogedora» (decisión del proyecto, 4 dic 2026): azul noche cálido, cian y dorado. */
+/** Rediseño aprobado (22 dic 2026): fondo #000, cajas #0C0F16 y altas #121824 sin borde. Medidas en docs/bocetos-rediseno/fuente/project/estilo.css. */
 private val Oscuro = darkColorScheme(
-    primary = Color(0xFF7AA2FF), onPrimary = Color(0xFF0B1A4D),
-    primaryContainer = Color(0xFF2B3A86), onPrimaryContainer = Color(0xFFE3E9FF),
-    secondary = Color(0xFF5EF0E6), onSecondary = Color(0xFF00302C),
-    secondaryContainer = Color(0xFF1F4B5E), onSecondaryContainer = Color(0xFFA6FFF2),
-    tertiary = Color(0xFFFFD38A), onTertiary = Color(0xFF3A2600),
-    background = Color(0xFF0B1026), onBackground = Color(0xFFF3F1FF),
-    surface = Color(0xFF0B1026), onSurface = Color(0xFFF3F1FF),
-    surfaceVariant = Color(0xFF1F2852), onSurfaceVariant = Color(0xFFA9B1D6),
-    surfaceContainerLowest = Color(0xFF070B1C), surfaceContainerLow = Color(0xFF111839),
-    surfaceContainer = Color(0xFF161D3F), surfaceContainerHigh = Color(0xFF1F2852),
-    surfaceContainerHighest = Color(0xFF283265),
-    outline = Color(0xFF3C4675), outlineVariant = Color(0xFF2A3359),
+    primary = Color(0xFF0A6CFF), onPrimary = Color.White,
+    primaryContainer = Color(0xFF071B3B), onPrimaryContainer = Color(0xFF7DB2FF),
+    secondary = Color(0xFF7DB2FF), onSecondary = Color(0xFF00183F),
+    secondaryContainer = Color(0xFF0B3FA6), onSecondaryContainer = Color.White,
+    tertiary = Color(0xFFFFC94D), onTertiary = Color(0xFF3A2600),
+    background = Color.Black, onBackground = Color(0xFFF2F5FF),
+    surface = Color.Black, onSurface = Color(0xFFF2F5FF),
+    surfaceVariant = Color(0xFF121824), onSurfaceVariant = Color(0xFF98A5C4),
+    surfaceContainerLowest = Color.Black, surfaceContainerLow = Color(0xFF0C0F16),
+    surfaceContainer = Color(0xFF0C0F16), surfaceContainerHigh = Color(0xFF121824),
+    surfaceContainerHighest = Color(0xFF131B2B),
+    outline = Color(0xFF3A4561), outlineVariant = Color(0xFF1B2333),
     error = Color(0xFFFF8A8A), onError = Color(0xFF3A0000),
-    errorContainer = Color(0xFF4A1620), onErrorContainer = Color(0xFFFFDAD6),
+    errorContainer = Color(0xFF3B0E14), onErrorContainer = Color(0xFFFFDAD6),
+    scrim = Color.Black,
 )
 
-/** Estilo B, «Día suave»: crema, tarjetas blancas, azul y turquesa. */
+/** Tema claro: `.tel.dia` de estilo.css. */
 private val Claro = lightColorScheme(
-    primary = Color(0xFF3D6BFF), onPrimary = Color.White,
-    primaryContainer = Color(0xFFDDE6FF), onPrimaryContainer = Color(0xFF10225C),
-    secondary = Color(0xFF0FA3B1), onSecondary = Color.White,
-    secondaryContainer = Color(0xFFDFF7F2), onSecondaryContainer = Color(0xFF0E5E55),
-    tertiary = Color(0xFFB06A00), onTertiary = Color.White,
-    background = Color(0xFFFFF7EE), onBackground = Color(0xFF22264A),
-    surface = Color(0xFFFFF7EE), onSurface = Color(0xFF22264A),
-    surfaceVariant = Color(0xFFF2ECFF), onSurfaceVariant = Color(0xFF4C5174), // 0.20: más contraste (≈7:1) para leer con sol fuerte
-    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFFFFBF6),
-    surfaceContainer = Color.White, surfaceContainerHigh = Color(0xFFF2ECFF),
-    surfaceContainerHighest = Color(0xFFE9E2FB),
-    outline = Color(0xFFCFC8E0), outlineVariant = Color(0xFFE8E1F2),
-    error = Color(0xFFC62828), onError = Color.White,
+    primary = Color(0xFF0A6CFF), onPrimary = Color.White,
+    primaryContainer = Color(0xFFDCE9FF), onPrimaryContainer = Color(0xFF0A56CC),
+    secondary = Color(0xFF0A56CC), onSecondary = Color.White,
+    secondaryContainer = Color(0xFF0B3FA6), onSecondaryContainer = Color.White,
+    tertiary = Color(0xFF8A5A00), onTertiary = Color.White,
+    background = Color(0xFFF3F6FC), onBackground = Color(0xFF0B1530),
+    surface = Color(0xFFF3F6FC), onSurface = Color(0xFF0B1530),
+    surfaceVariant = Color(0xFFE6ECF8), onSurfaceVariant = Color(0xFF55617F),
+    surfaceContainerLowest = Color(0xFFF3F6FC), surfaceContainerLow = Color.White,
+    surfaceContainer = Color.White, surfaceContainerHigh = Color(0xFFE6ECF8),
+    surfaceContainerHighest = Color(0xFFCFDBF2),
+    outline = Color(0xFF8A97B5), outlineVariant = Color(0xFFDDE4F2),
+    error = Color(0xFFB3261E), onError = Color.White,
     errorContainer = Color(0xFFFFDAD6), onErrorContainer = Color(0xFF410002),
 )
 
-/** Formas más redondeadas y amables en toda la app (rediseño, etapa 1). */
+/** Esquinas del boceto: filas y botones 12, cajas 14, láminas 14, hojas 22. */
 private val Formas = androidx.compose.material3.Shapes(
-    extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
-    small = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
-    medium = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
-    large = androidx.compose.foundation.shape.RoundedCornerShape(26.dp),
-    extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(32.dp),
+    extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(9.dp),
+    small = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+    medium = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+    large = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
+    extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
 )
 
 /** Colores con significado propio (avisos), que Material 3 no trae. */
@@ -94,12 +95,12 @@ data class ColoresAviso(
     val neutroFondo: Color, val neutroTexto: Color,
 )
 
-private val AvisosOscuro = ColoresAviso(
+internal val AvisosOscuro = ColoresAviso(
     Color(0xFF3B0E14), Color(0xFFFF8A8A),
     Color(0xFF3A2A05), Color(0xFFFFC94D),
-    Color(0xFF1A2238), Color(0xFFB4BED8),
+    Color(0xFF121824), Color(0xFFB4BED8),
 )
-private val AvisosClaro = ColoresAviso(
+internal val AvisosClaro = ColoresAviso(
     Color(0xFFFFE1E1), Color(0xFFB71C1C),
     Color(0xFFFFF0C7), Color(0xFF8A5A00),
     Color(0xFFE6EAF3), Color(0xFF465170),
@@ -137,24 +138,10 @@ private fun tipografia(): Typography {
     )
 }
 
-/**
- * Negro puro (0.20): en pantallas OLED (la mayoría de los móviles de gama media y alta) un píxel negro
- * va apagado y no gasta batería. Opcional: en Ajustes → Apariencia.
- */
-object NegroPuro {
-    var activo by androidx.compose.runtime.mutableStateOf(false)
-}
-
-private val OscuroNegro = Oscuro.copy(
-    background = Color.Black, surface = Color.Black, surfaceContainerLowest = Color.Black,
-    surfaceContainerLow = Color(0xFF07080F), surfaceContainer = Color(0xFF0D0F1C), surfaceContainerHigh = Color(0xFF161A2E),
-    surfaceContainerHighest = Color(0xFF1F2440), surfaceVariant = Color(0xFF161A2E),
-)
-
 @Composable
 fun TemaArviko(oscuro: Boolean = true, contenido: @Composable () -> Unit) {
     CompositionLocalProvider(LocalAvisos provides if (oscuro) AvisosOscuro else AvisosClaro) {
-        MaterialTheme(colorScheme = if (oscuro) (if (NegroPuro.activo) OscuroNegro else Oscuro) else Claro, typography = tipografia(), shapes = Formas, content = contenido)
+        MaterialTheme(colorScheme = if (oscuro) Oscuro else Claro, typography = tipografia(), shapes = Formas, content = contenido)
     }
 }
 

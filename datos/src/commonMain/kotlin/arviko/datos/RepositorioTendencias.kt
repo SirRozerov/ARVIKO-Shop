@@ -111,6 +111,11 @@ class RepositorioTendencias(private val db: ArvikoDatabase) {
         dao.productosFrecuentes(hoy.toEpochDay(), ciudad, n + 4, arviko.motor.tendencias.Comparables.CATEGORIAS)
             .filter { it.producto !in arviko.motor.tendencias.Comparables.EXCLUIDOS && it.anuncios >= 2 }.take(n).map { it.producto }
 
+    /** Lo mismo con el número de anuncios de cada producto (para «38 ofertas» en la portada de Buscar). */
+    suspend fun masAnunciadosConConteo(ciudad: String?, hoy: LocalDate, n: Int = 6): List<ProductoFrecuente> =
+        dao.productosFrecuentes(hoy.toEpochDay(), ciudad, n + 4, arviko.motor.tendencias.Comparables.CATEGORIAS)
+            .filter { it.producto !in arviko.motor.tendencias.Comparables.EXCLUIDOS && it.anuncios >= 2 }.take(n)
+
     /** Ciudades que tienen al menos un grupo, en orden alfabético. */
     suspend fun ciudades(): List<String> =
         dao.grupos().mapNotNull { it.ciudad }.distinct().sortedWith(java.text.Collator.getInstance(java.util.Locale.forLanguageTag("es")))

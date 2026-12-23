@@ -44,8 +44,46 @@ class Canonizador(
             else salida += encontrado
             i += maxOf(1, encontrado.tokensUsados)
         }
-        return salida
+        return sinMarcasDeOtroAparato(tokens, sinTelefonoDelAccesorio(tokens, salida))
     }
+
+    /**
+     * «Cargador iphone», «audifonos iphone 13»: el teléfono dice para cuál es el accesorio. Aquí ya no hay comas,
+     * así que en una lista seguida («cargador, iphone 13, audifonos») se deja como artículo.
+     */
+    private fun sinTelefonoDelAccesorio(tokens: List<String>, l: List<ProductoDetectado>): List<ProductoDetectado> =
+        l.filterIndexed { n, p ->
+            val a = l.getOrNull(n - 1)
+            if (a == null || p.base != "telefono" || a.base == "telefono" || a.categoria != "telefonia") return@filterIndexed true
+            val fin = a.indiceToken + a.tokensUsados
+            val enLista = l.getOrNull(n + 1)?.let { it.indiceToken - p.indiceToken <= 2 } == true
+            enLista || p.indiceToken - fin > 1 || tokens.subList(fin, p.indiceToken).any { it != "original" && it != "originales" }
+        }
+
+    /**
+     * «Lavadora samsung», «samsung smart tv», «aspiradora samsung»: la marca fabrica muchas cosas y aquí no
+     * nombra un teléfono. Con su modelo («samsung a15») o sola, sí.
+     */
+    private fun sinMarcasDeOtroAparato(tokens: List<String>, l: List<ProductoDetectado>): List<ProductoDetectado> =
+        l.filterIndexed { n, p ->
+            val marca = tokens[p.indiceToken]
+            if (p.base != "telefono" || p.tokensUsados != 1 || marca !in MARCAS_DE_VARIOS) return@filterIndexed true
+            val sigue = tokens.getOrNull(p.indiceToken + 1)
+            val trasSigue = tokens.getOrNull(p.indiceToken + 2)
+            val conModelo = sigue != null && (sigue == "galaxy" || sigue == "note" || MODELO_TELEFONO.matches(sigue) &&
+                !(sigue.all(Char::isDigit) && (trasSigue in Cantidades.UNIDADES || trasSigue in MONEDAS || trasSigue in setOf("pulg", "pulgadas", "pies"))))
+            val anteriorPegado = l.getOrNull(n - 1)?.takeIf { it.base != "telefono" && it.categoria == "telefonia" && it.indiceToken + it.tokensUsados == p.indiceToken }
+            // «cargador samsung a15»: el accesorio para ese modelo.
+            if (conModelo && anteriorPegado == null) return@filterIndexed true
+            fun unidos(desde: Int, hasta: Int) = hasta - desde in 0..2 &&
+                tokens.subList(desde, hasta).none { t -> t.any(Char::isDigit) || t in SEPARAN_PRODUCTOS }
+            val anterior = l.getOrNull(n - 1)?.takeIf { it.base != "telefono" }
+            val siguiente = l.getOrNull(n + 1)?.takeIf { it.base != "telefono" }
+            val deOtro = anterior != null && unidos(anterior.indiceToken + anterior.tokensUsados, p.indiceToken) ||
+                siguiente != null && unidos(p.indiceToken + 1, siguiente.indiceToken) ||
+                (maxOf(0, p.indiceToken - 3)..minOf(tokens.lastIndex, p.indiceToken + 2)).any { tokens[it] in OTROS_APARATOS }
+            !deOtro
+        }
 
     /**
      * Menciones que no son un producto en venta:
@@ -56,6 +94,15 @@ class Canonizador(
     private fun esMencionSecundaria(tokens: List<String>, p: ProductoDetectado, anterior: ProductoDetectado?): Boolean {
         val previo = tokens.getOrNull(p.indiceToken - 1)
         if (previo == "sin") return true
+        // «casa en la colonia»: un barrio, no un perfume.
+        if (p.base == "colonia" && (tokens.take(p.indiceToken).any { it in INMUEBLES } || previo == "la" && tokens.getOrNull(p.indiceToken - 2) == "en")) return true
+        // «puerto usb para memoria», «lector de micro sd»: lo que admite un equipo, no lo que se vende.
+        if ((p.base == "memoria usb" || p.base == "micro sd") &&
+            tokens.subList(maxOf(0, p.indiceToken - 5), p.indiceToken).any { it in RANURAS }) return true
+        // «te lo llevo»: el pronombre se escribe igual que la infusión una vez quitada la tilde.
+        if (p.base == "te" && p.tokensUsados == 1 && !(
+                (previo == null || previo in setOf("vendo", "hay", "tengo", "y", "de") || previo.any(Char::isDigit)) &&
+                    tokens.getOrNull(p.indiceToken + 1).let { it == null || it.any(Char::isDigit) || it == "en" })) return true
         // «helado sabor chocolate», «sabores fresa y vainilla»: el sabor describe, no es otro producto.
         if (previo in setOf("sabor", "sabores", "olor", "aroma") && anterior != null) return true
         // «discos de laptop», «cargador para laptop»: el aparato describe al accesorio que va delante.
@@ -106,7 +153,7 @@ class Canonizador(
         val maximo = minOf(lexico.maxTokensForma, tokens.size - i)
         for (n in maximo downTo 1) {
             val forma = tokens.subList(i, i + n).joinToString(" ")
-            val entrada = lexico.buscarForma(forma) ?: continue
+            val entrada = lexico.buscarForma(forma) ?: memoriaConCapacidad(tokens, i, n) ?: continue
             var canonico = entrada.canonico
             var base = entrada.canonico
             var variante: String? = null
@@ -140,6 +187,16 @@ class Canonizador(
             return ProductoDetectado(canonico, entrada.categoria, i, usados, entrada.contable, base, variante)
         }
         return null
+    }
+
+    /** «memoria 32gb» al empezar la línea: una memoria USB. Más grandes o en medio, es la ficha de un equipo. */
+    private fun memoriaConCapacidad(tokens: List<String>, i: Int, n: Int): EntradaLexico? {
+        if (n != 1 || tokens[i] != "memoria" && tokens[i] != "memorias") return null
+        if (tokens.take(i).any { it !in PALABRAS_PROTEGIDAS }) return null
+        val resto = tokens.drop(i + 1).dropWhile { it == "de" }.take(3)
+        val capacidad = resto.firstOrNull().orEmpty().let { if (it.all(Char::isDigit)) it + resto.getOrNull(1).orEmpty() else it }
+        if (!CAPACIDAD_USB.matches(capacidad) || "ram" in resto || "interna" in resto) return null
+        return lexico.buscarForma("memoria usb")
     }
 
     /**
@@ -195,6 +252,20 @@ class Canonizador(
         /** «sin» seguido de esto no forma un nombre de producto («champú sin usar» es otra cosa). */
         private val PALABRAS_NO_CARACTERISTICA = setOf("usar", "uso", "abrir", "estrenar", "detalles", "problemas", "precio",
             "domicilio", "mensajeria", "envio", "caja", "garantia", "rayones", "cambio")
+        /** Marcas que además de teléfonos fabrican electrodomésticos y accesorios. */
+        val MARCAS_DE_VARIOS = setOf("samsung", "xiaomi", "motorola", "redmi")
+        private val MODELO_TELEFONO = Regex("[a-z]{1,2}\\d{1,3}[a-z]?|\\d{1,2}[a-z]?")
+        private val MONEDAS = setOf("cup", "mn", "pesos", "usd", "dolares", "mlc", "eur", "euros")
+        private val SEPARAN_PRODUCTOS = setOf("y", "e", "o", "con", "mas", "incluye", "trae", "para", "tambien")
+        /** Aparatos que el léxico no conoce y que se anuncian con esas marcas. */
+        private val OTROS_APARATOS = setOf("aspiradora", "reloj", "relojes", "watch", "smartwatch", "band", "buds", "airdots", "impresora",
+            "microondas", "microwave", "horno", "camara", "camaras", "proyector", "teclado", "mouse", "scooter", "patineta", "freezer",
+            "congelador", "secadora", "soundbar", "barra", "robot", "balanza", "pulsera", "manilla", "plancha", "batidora", "purificador")
+        private val INMUEBLES = setOf("casa", "casas", "apartamento", "apartamentos", "apto", "terreno", "cuarto", "habitacion", "renta",
+            "rento", "alquilo", "alquiler", "permuto", "permuta", "reparto", "barrio")
+        private val RANURAS = setOf("puerto", "puertos", "entrada", "entradas", "ranura", "ranuras", "lector", "lee", "soporta", "admite",
+            "acepta", "reproduce", "para")
+        private val CAPACIDAD_USB = Regex("(?:4|8|16|32|64)(?:gb|gigas?)")
         private val NUMERO_CON_UNIDAD = Regex("\\d+(?:[.,]\\d+)?(\\p{L}+)")
         private val CANTIDAD_PEGADA = Regex("\\d+(?:[.,]\\d+)?[a-z]{0,3}")
 
@@ -215,7 +286,7 @@ class Canonizador(
             // Quedan a un error de productos del léxico ampliado («calle» → «cable», «ventas» → «vendas»).
             "calle", "calles", "ventas", "table", "tablas", "juego", "juegos", "cables", "papeles", "vende", "venden",
             "pilar", "panes", "tienes", "tiene", "salsas", "media", "medio", "cajas", "pintar", "tenia", "talle",
-            "huecos", "hueco", "hielo", "tintas",
+            "huecos", "hueco", "hielo", "tintas", "tinta",
             // Falsas correcciones vistas con datos reales de la 0.18 (5 dic 2026): «colgador» → cargador, «cansado» → candado.
             "colgador", "colgadores", "motor", "motores", "cansado", "cansada", "cansados", "cansadas",
             // Quedan a un error de «sazón», «caldo» o «contramuslo».

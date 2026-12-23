@@ -81,7 +81,7 @@ data class ResultadoImportacion(
  */
 class ServicioImportacion(
     private val db: ArvikoDatabase,
-    private val hoy: () -> LocalDate = { LocalDate.now() },
+    private val hoy: () -> LocalDate = { arviko.motor.modelo.DiaCuba.hoy() },
     private val ahora: () -> Instant = { Instant.now() },
 ) {
     private val extractor = ExtractorOfertas()
@@ -370,6 +370,7 @@ class ServicioImportacion(
             dao.sumarVeces(guardado.id, copias.size)
             cuenta.repetidos += copias.size
         }
+        val guardadas = if (editados.isEmpty()) emptyList() else guardados.recordar(editados.map { it.second })
         if (editados.isNotEmpty()) dao.borrarOfertasDe(editados.map { it.second })
         val ids = if (nuevos.isEmpty()) emptyList() else dao.insertarMensajes(nuevos.map { it.second })
         nuevos.forEachIndexed { i, (_, e) ->
@@ -388,6 +389,7 @@ class ServicioImportacion(
             ofs.mapIndexed { i, o -> Conversiones.aEntidad(o, mensajeId, i, productoId(o.producto, o.productoBase, o.variante, o.categoria, o.esCombo), grupo.monedaPorDefecto, det.getOrElse(i) { "" }) }
         }
         if (filas.isNotEmpty()) dao.insertarOfertas(filas)
+        guardados.reubicar(guardadas)
         cuenta.ofertas += filas.size
     }
 
@@ -470,8 +472,10 @@ class ServicioImportacion(
             }
             db.useWriterConnection { conexion ->
                 conexion.immediateTransaction {
+                    val guardadas = guardados.recordar(lote.map { it.id })
                     dao.borrarOfertasDe(lote.map { it.id })
                     if (filas.isNotEmpty()) dao.insertarOfertas(filas)
+                    guardados.reubicar(guardadas)
                     dao.marcarVersion(lote.map { it.id }, VERSION_EXTRACCION)
                     lote.forEach { m -> dao.fijarDetalles(m.id, detallesMensaje.getValue(m.id)) }
                 }
@@ -484,6 +488,8 @@ class ServicioImportacion(
         db.useWriterConnection { c -> c.immediateTransaction { recalcularPreciosDudosos() } }
         return minOf(hechos, total)
     }
+
+    private val guardados get() = GuardadosAlRecalcular(dao)
 
     private val productos = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
@@ -539,7 +545,7 @@ class ServicioImportacion(
         private val analisisDispatcher = Dispatchers.Default.limitedParallelism(HILOS_ANALISIS)
         const val DIAS_MAXIMOS_POR_DEFECTO = 60
         /** Súbelo cuando cambien las reglas del motor: permitirá re-extraer lo guardado. */
-        const val VERSION_EXTRACCION = 14
+        const val VERSION_EXTRACCION = 16
 
         /** SHA-256 de los bytes, igual que la huella que calcula el importador al leer. */
         fun sha256DeFlujo(entrada: java.io.InputStream): String {

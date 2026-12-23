@@ -72,16 +72,12 @@ class LetraVerticalTest {
         assertTrue("Textos partidos a mitad de palabra:\n" + rotas.joinToString("\n"), rotas.isEmpty())
     }
 
-    @Test fun tarjetaDeOferta() = revisar {
-        TarjetaOferta(larga, 3, alComparar = {}, alContactar = {}, alFavorito = {}, alAnadir = {}, zona = "Centro Habana", bajo = true)
+    @Test fun filaDeOferta() = revisar {
+        OfertaFila(larga, alAbrir = {}, alAnadir = {}, enLista = false, zona = "Centro Habana", bajo = true)
     }
 
-    @Test fun filaCompacta() = revisar {
-        FilaCompacta(larga, maximo = 1200.0, esMejor = true, alAbrir = {}, alAnadir = {}, enLista = false, zona = "Centro Habana", bajo = true)
-    }
-
-    @Test fun mejorPrecioYVendedor() = revisar {
-        MejorPrecio(larga, alAbrir = {})
+    @Test fun filaDeOfertaDestacada() = revisar {
+        OfertaFila(larga, alAbrir = {}, alAnadir = {}, enLista = false, esMejor = true, destacada = true, veces = 3)
         CabeceraVendedor("Compraventa Centro Habana Oficial", 12)
         AvanceCompra(3, 7)
     }
@@ -95,9 +91,9 @@ class LetraVerticalTest {
     @Test fun tarjetaDeVersion() = revisar { TarjetaVersion("0.21.0") }
 
     @Test fun novedadesDeLa021() = revisar {
-        FilaCompacta(larga.copy(detalles = "DOMICILIO=Domicilio con costo (500)"), maximo = null, esMejor = false, alAbrir = {}, alAnadir = {},
-            enLista = false, bajo = true, nivel = arviko.motor.tendencias.NivelPrecio.BARATO)
-        TarjetaOferta(larga.copy(detalles = "DOMICILIO=Domicilio con costo (500)"), 1, alComparar = {}, alContactar = {},
+        OfertaFila(larga.copy(detalles = "DOMICILIO=Domicilio con costo (500)"), alAbrir = {}, alAnadir = {}, enLista = false, bajo = true,
+            nivel = arviko.motor.tendencias.NivelPrecio.BARATO)
+        OfertaFila(larga.copy(detalles = "DOMICILIO=Domicilio con costo (500)"), alAbrir = {}, alAnadir = null, enLista = true,
             nivel = arviko.motor.tendencias.NivelPrecio.CARO)
         BarraBuenPrecio(arviko.motor.tendencias.Valoracion(arviko.motor.tendencias.NivelPrecio.NORMAL, 900.0, 700.0, 1200.0, 14), larga)
     }

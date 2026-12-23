@@ -3,6 +3,8 @@ package arviko.datos
 import arviko.datos.entidades.BusquedaGuardadaEntidad
 import arviko.datos.entidades.FavoritoEntidad
 import arviko.motor.busqueda.InterpreteConsulta
+import arviko.motor.busqueda.Orden
+import arviko.motor.modelo.DiaCuba
 import java.time.Instant
 
 /** Búsqueda guardada con cuántas ofertas se han publicado desde la última vez que se abrió. */
@@ -16,7 +18,7 @@ class RepositorioGuardados(
 ) {
     private val dao get() = db.dao()
 
-    /** Clave estable de una oferta: no cambia al recalcular. */
+    /** Lleva la posición dentro del anuncio: [GuardadosAlRecalcular] la pone al día si el anuncio se vuelve a leer. */
     private fun clave(f: FilaOferta) = Triple(f.grupoId, f.mensajeIdOrigen, f.indice)
 
     suspend fun clavesFavoritas(): Set<Triple<Long, Long, Int>> = dao.favoritos().map { Triple(it.grupoId, it.mensajeIdOrigen, it.indice) }.toSet()
@@ -47,7 +49,7 @@ class RepositorioGuardados(
     suspend fun busquedasConNuevas(ciudad: String?, interprete: InterpreteConsulta = InterpreteConsulta()): List<BusquedaConNuevas> =
         dao.busquedas().map { b ->
             val r = ofertas.buscar(interprete.interpretar(b.texto), limite = 1000, ciudad = ciudad)
-            val nuevas = r.filas.count { f -> (f.fechaHoraUtc ?: f.fechaDia?.times(86_400) ?: 0) > b.vistaEn }
+            val nuevas = r.filas.count { f -> (f.fechaHoraUtc ?: f.fechaDia?.let(DiaCuba::inicio) ?: 0) > b.vistaEn }
             BusquedaConNuevas(b, nuevas)
         }
 
@@ -63,7 +65,7 @@ class RepositorioGuardados(
         return dao.busquedas().filter { it.avisar }.mapNotNull { b ->
             val desde = maxOf(b.avisadaHasta, b.vistaEn)
             val r = ofertas.buscar(interprete.interpretar(b.texto), limite = 1000, ciudad = ciudad)
-            val nuevas = r.filas.count { f -> (f.fechaHoraUtc ?: f.fechaDia?.times(86_400) ?: 0) > desde }
+            val nuevas = r.filas.count { f -> (f.fechaHoraUtc ?: f.fechaDia?.let(DiaCuba::inicio) ?: 0) > desde }
             dao.marcarBusquedaAvisada(b.id, ahora)
             if (nuevas > 0) BusquedaConNuevas(b, nuevas) else null
         }
@@ -88,21 +90,23 @@ class RepositorioGuardados(
     /**
      * Favoritos que ahora se consiguen más baratos: ofertas del mismo producto publicadas después de
      * [desde] (segundos UTC), en CUP, sin precio dudoso, al menos un 3 % por debajo. Se compara por
-     * precio por unidad de peso o volumen si las dos lo tienen; si no, por precio. Una por favorito.
+     * precio por unidad; si el favorito no dice cantidad, solo con ofertas que tampoco la dicen. Si su anuncio
+     * ya no está, no se sabe cuánto traía y no se compara. Una por favorito.
      */
     suspend fun bajadasDeFavoritos(desde: Long): List<Bajada> {
         val favoritos = dao.favoritos().filter { it.precioCentimos != null && (it.moneda ?: "CUP") == "CUP" }
         if (favoritos.isEmpty()) return emptyList()
         val actuales = dao.ofertasFavoritas().associateBy { Triple(it.grupoId, it.mensajeIdOrigen, it.indice) }
         return favoritos.mapNotNull { fav ->
-            val propia = actuales[Triple(fav.grupoId, fav.mensajeIdOrigen, fav.indice)]
-            val nuevas = dao.buscarOfertas(null, fav.producto, null, "CUP", null, null, desde / 86_400, null, false, null, 300)
+            val propia = actuales[Triple(fav.grupoId, fav.mensajeIdOrigen, fav.indice)] ?: return@mapNotNull null
+            val unidad = propia.precioUnitario
+            val nuevas = dao.buscarOfertas(null, fav.producto, null, "CUP", null, null, DiaCuba.de(desde).toEpochDay(), null, false, null, 300,
+                orden = (if (unidad != null) Orden.PRECIO_UNITARIO else Orden.PRECIO).name)
                 .filter { !it.precioDudoso && it.precioCentimos != null && (it.fechaHoraUtc ?: 0) > desde }
                 .filter { !(it.grupoId == fav.grupoId && it.mensajeIdOrigen == fav.mensajeIdOrigen) }
-            val unidad = propia?.precioUnitario
             val mejor = if (unidad != null) nuevas.filter { it.precioUnitario != null && it.unidadBase == propia.unidadBase }
                 .minByOrNull { it.precioUnitario!! }?.takeIf { it.precioUnitario!! < unidad * 0.97 }
-            else nuevas.minByOrNull { it.precioCentimos!! }?.takeIf { it.precioCentimos!! < fav.precioCentimos!! * 0.97 }
+            else nuevas.filter { it.cantidadBase == null }.minByOrNull { it.precioCentimos!! }?.takeIf { it.precioCentimos!! < fav.precioCentimos!! * 0.97 }
             mejor?.let { Bajada(fav, it) }
         }
     }

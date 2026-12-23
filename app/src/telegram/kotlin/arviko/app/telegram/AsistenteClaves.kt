@@ -158,7 +158,10 @@ internal object AsistenteClaves {
 
         fun guardar() {
             val par = Claves.validas(e.id, e.hash) ?: return
-            Claves.guardar(app, par)
+            if (runCatching { Claves.guardar(app, par) }.isFailure) {
+                android.widget.Toast.makeText(app, "El teléfono no dejó guardar las claves. Vuelve a intentarlo.", android.widget.Toast.LENGTH_LONG).show()
+                return
+            }
             runCatching {
                 val cm = app.getSystemService(android.content.ClipboardManager::class.java)
                 if (android.os.Build.VERSION.SDK_INT >= 28) cm.clearPrimaryClip() else cm.setPrimaryClip(android.content.ClipData.newPlainText("", ""))

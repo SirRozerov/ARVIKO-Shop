@@ -46,22 +46,14 @@ class EstiloNuevoTest {
         assertNull(mejorPrecio(listOf(oferta(1, "pollo", 2100, 420.0, "lb"), oferta(2, "pollo", 2000, 400.0, "lb", tipo = "COMPRA"))))
     }
 
-    @Test fun mejorPrecioSeLeeDeUnaVezYAbre() {
-        var abierta = false
-        regla.setContent { MejorPrecio(oferta(2, "muslos de pollo", 3900, 390.0, "lb"), alAbrir = { abierta = true }) }
-        regla.onNodeWithContentDescription("Mejor precio: muslos de pollo", substring = true).assertIsDisplayed().performClick()
-        assertTrue(abierta)
-    }
-
-    @Test fun filaCompactaMuestraPrecioYAnade() {
+    @Test fun filaDeOfertaMuestraPrecioYAnade() {
         var anadida = false
         regla.setContent {
-            FilaCompacta(oferta(1, "pollo entero", 2100, 420.0, "lb"), maximo = 520.0, esMejor = false, alAbrir = {},
-                alAnadir = { anadida = true }, enLista = false)
+            TemaArviko { OfertaFila(oferta(1, "pollo entero", 2100, 420.0, "lb"), alAbrir = {}, alAnadir = { anadida = true }, enLista = false) }
         }
         regla.onNodeWithText("Pollo entero").assertIsDisplayed()
         regla.onNodeWithText("2.100").assertIsDisplayed()
-        regla.onNodeWithContentDescription("Añadir a la lista").performClick()
+        regla.onNodeWithContentDescription("Añadir pollo entero a la lista de la compra").performClick()
         assertTrue(anadida)
     }
 

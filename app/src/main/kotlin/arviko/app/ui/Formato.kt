@@ -51,7 +51,11 @@ fun unitario(f: FilaOferta, libras: Boolean = Peso.enLibras(f)): Pair<Double, St
     return if (f.unidadBase == "kg") Peso.convertir(v, libras) else v to (f.unidadBase ?: "")
 }
 
-fun unitarioTexto(f: FilaOferta): String? = unitario(f)?.let { (v, u) -> "${String.format(ES, "%,.2f", v)} por $u" }
+fun unidadNombre(u: String): String = when (u) { "u" -> "unidad"; "l" -> "litro"; "lb" -> "libra"; else -> u }
+
+fun unidadLegible(u: String): String = u.replace(Regex("(?<=por |/)(u|l|lb)$")) { unidadNombre(it.value) }
+
+fun unitarioTexto(f: FilaOferta): String? = unitario(f)?.let { (v, u) -> "${String.format(ES, "%,.2f", v)} por ${unidadNombre(u)}" }
 
 fun fechaTexto(f: FilaOferta): String = f.fechaDia?.let { LocalDate.ofEpochDay(it).toString() } ?: "sin fecha"
 
@@ -67,7 +71,7 @@ fun monedaTexto(f: FilaOferta): String = when {
 }
 
 fun unitarioCorto(f: FilaOferta, libras: Boolean = Peso.enLibras(f)): String? =
-    unitario(f, libras)?.let { (v, u) -> "${String.format(ES, "%,.2f", v)} ${f.moneda ?: ""}/$u" }
+    unitario(f, libras)?.let { (v, u) -> "${String.format(ES, "%,.2f", v)} ${f.moneda ?: ""}/${unidadNombre(u)}" }
 
 fun porcentajeTexto(p: Double): String = String.format(ES, "+%.0f %%", p)
 

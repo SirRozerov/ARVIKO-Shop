@@ -64,7 +64,7 @@ private fun cup(v: Double) = String.format(ES, "%,.0f", v)
 private fun cupUnidad(v: Double) = if (v >= 100) cup(v) else String.format(ES, "%,.2f", v)
 private fun diaCorto(d: Long): String {
     val f = LocalDate.ofEpochDay(d)
-    val hoy = LocalDate.now()
+    val hoy = arviko.motor.modelo.DiaCuba.hoy()
     return when (f) { hoy -> "hoy"; hoy.minusDays(1) -> "ayer"; else -> "${f.dayOfMonth}/${f.monthValue}" }
 }
 
@@ -92,7 +92,7 @@ private fun Flecha(cambio: Double?) {
 
 /** Texto de respaldo: cuántos anuncios y de qué días. */
 private fun respaldo(r: Referencia): String =
-    "${r.anuncios} anuncios" + if (r.dias > 1) " de ${r.dias} días" else if (r.dia != LocalDate.now().toEpochDay()) " del ${diaCorto(r.dia)}" else " de hoy"
+    "${r.anuncios} anuncios" + if (r.dias > 1) " de ${r.dias} días" else if (r.dia != arviko.motor.modelo.DiaCuba.hoy().toEpochDay()) " del ${diaCorto(r.dia)}" else " de hoy"
 
 /** Tarjeta de arriba de Buscar: el dólar de hoy en los grupos de tu ciudad. Al tocarla abre Tendencias. */
 @Composable
@@ -101,7 +101,7 @@ fun TarjetaTasa(app: ArvikoApp, alAbrir: () -> Unit) {
     var grupos by remember { mutableStateOf(0) }
     val ciudad = app.ciudad
     LaunchedEffect(ciudad, app.tareas.terminadas) {
-        tasas = app.tendencias.tasasHoy(ciudad, LocalDate.now())
+        tasas = app.tendencias.tasasHoy(ciudad, arviko.motor.modelo.DiaCuba.hoy())
         // Lo que te dan por tus dólares: la cara de quien COMPRA (decisión del proyecto, 3 dic 2026).
         Conversion.tasasHoy = tasas.orEmpty().mapNotNull { t -> t.compran?.let { t.divisa to it.mediana } }.toMap()
         grupos = app.db.dao().grupos().count { ciudad == null || it.ciudad == ciudad }
@@ -111,7 +111,7 @@ fun TarjetaTasa(app: ArvikoApp, alAbrir: () -> Unit) {
     val c = MaterialTheme.colorScheme
     val usd = t.first { it.divisa == "USD" }
     var abierta by remember { mutableStateOf(false) }
-    Card(onClick = { abierta = !abierta }, modifier = Modifier.fillMaxWidth().then(if (Animaciones.reducir) Modifier else Modifier.animateContentSize()), shape = RoundedCornerShape(18.dp),
+    Card(onClick = { abierta = !abierta }, modifier = Modifier.fillMaxWidth().then(if (Animaciones.reducir) Modifier else Modifier.animateContentSize()), shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = c.primaryContainer, contentColor = c.onPrimaryContainer)) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             // Franja: lo esencial en una línea. Al tocarla se abre con el detalle.
@@ -158,7 +158,7 @@ fun TarjetaTasa(app: ArvikoApp, alAbrir: () -> Unit) {
                             arviko.app.TarjetaCompartir.compartir(contexto, arviko.app.TarjetaCompartir.Contenido(
                                 "Tasa del dólar hoy" + (ciudad?.let { " en $it" } ?: ""), "${cup(v.mediana)} CUP",
                                 "Lo que pagan por 1 USD quienes compran." + if (otras.isNotEmpty()) " $otras" else "",
-                                "Referencia de anuncios · ${fechaCorta(LocalDate.now())} · ARVIKO Shop"))
+                                "Referencia de anuncios · ${fechaCorta(arviko.motor.modelo.DiaCuba.hoy())} · ARVIKO Shop"))
                         }, contentPadding = PaddingValues(0.dp)) {
                             Icon(Iconos.Compartir, null, Modifier.size(18.dp)); Text("  Compartir imagen")
                         }
@@ -239,7 +239,7 @@ fun GraficoSerie(puntos: List<Pair<Long, Double?>>, modifier: Modifier = Modifie
                 horizontalArrangement = Arrangement.spacedBy(10.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                 Leyenda(linea, nombre); Leyenda(lineaOtra, nombreOtra)
             } else Text("Máx. ${cupUnidad(max0)}", style = MaterialTheme.typography.labelSmall, color = c.onSurfaceVariant)
-            Text(if (sel?.second != null) "${etiquetaDia(sel.first)}: ${cupUnidad(sel.second!!)} $unidad" else "Toca para ver un día",
+            Text(if (sel?.second != null) "${etiquetaDia(sel.first)}: ${cupUnidad(sel.second!!)} ${unidadLegible(unidad)}" else "Toca para ver un día",
                 style = MaterialTheme.typography.labelMedium, color = if (sel != null) linea else c.onSurfaceVariant)
         }
         // El día más cercano al dedo, con datos. Se puede tocar o deslizar el dedo a lo largo de la gráfica.
@@ -338,7 +338,7 @@ fun PantallaTendencias(app: ArvikoApp, modifier: Modifier = Modifier) {
     var producto by remember { mutableStateOf<String?>(null) }
     var serieProducto by remember { mutableStateOf<SerieProducto?>(null) }
     val ciudad = app.ciudad
-    val hoy = LocalDate.now()
+    val hoy = arviko.motor.modelo.DiaCuba.hoy()
 
     LaunchedEffect(app.tareas.terminadas) { ciudades = app.tendencias.ciudades() }
     LaunchedEffect(ciudad, divisa, dias, app.tareas.terminadas) {
@@ -362,9 +362,9 @@ fun PantallaTendencias(app: ArvikoApp, modifier: Modifier = Modifier) {
         destacado = if (nuevo) bajada?.let { app.tendencias.serie(it.producto, ciudad, hoy, dias) } else null
     }
 
-    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = LocalMargenBarra.current), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Encabezado("Tendencias", subtitulo = "Calculadas solo con los anuncios de tus grupos.", escena = Escena.SENALA, ayuda = Ayuda.TENDENCIAS)
+            Encabezado("Tendencias", subtitulo = "Calculadas solo con los anuncios de tus grupos.", ayuda = Ayuda.TENDENCIAS)
             androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
                 itemVerticalAlignment = Alignment.CenterVertically) {
                 if (ciudades.isNotEmpty()) SelectorCiudad(ciudades, ciudad, app::elegirCiudad)
@@ -411,7 +411,7 @@ fun PantallaTendencias(app: ArvikoApp, modifier: Modifier = Modifier) {
                 val k = if (bajada.unidad.endsWith("kg") && Peso.librasEnListas) Peso.KG_POR_LB else 1.0
                 val unidad = if (k != 1.0) bajada.unidad.replace("kg", "lb") else bajada.unidad
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("${cupUnidad(bajada.ahora * k)} $unidad", style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = CIFRAS),
+                    Text("${cupUnidad(bajada.ahora * k)} ${unidadLegible(unidad)}", style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = CIFRAS),
                         fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
                     Flecha(bajada.cambio)
                 }
@@ -420,7 +420,7 @@ fun PantallaTendencias(app: ArvikoApp, modifier: Modifier = Modifier) {
         }
         if (nuevo && bajada != null) item {
             androidx.compose.material3.Surface(color = c.secondaryContainer, contentColor = c.onSecondaryContainer,
-                shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp)) {
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)) {
                 Row(Modifier.fillMaxWidth().padding(12.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
                     Mascota(Escena.SALUDO, 52.dp)
                     Text("Buen momento para ${bajada.producto}: está un ${String.format(ES, "%.0f", -bajada.cambio)} % más barato que la semana pasada en tus grupos.",
@@ -444,7 +444,7 @@ fun PantallaTendencias(app: ArvikoApp, modifier: Modifier = Modifier) {
                                     FilterChip(producto == ca.producto, { producto = if (producto == ca.producto) null else ca.producto },
                                         { Text(nombreProducto(ca.producto)) })
                                     val k = if (ca.unidad.endsWith("kg") && Peso.librasEnListas) Peso.KG_POR_LB else 1.0
-                                    Text("${cupUnidad(ca.antes * k)} → ${cupUnidad(ca.ahora * k)} ${if (k != 1.0) ca.unidad.replace("kg", "lb") else ca.unidad}", style = MaterialTheme.typography.bodySmall,
+                                    Text("${cupUnidad(ca.antes * k)} → ${cupUnidad(ca.ahora * k)} ${unidadLegible(if (k != 1.0) ca.unidad.replace("kg", "lb") else ca.unidad)}", style = MaterialTheme.typography.bodySmall,
                                         color = c.onSurfaceVariant)
                                 }
                                 Flecha(ca.cambio)
@@ -484,7 +484,7 @@ internal fun ResumenSerie(titulo: String, serie: SerieProducto) {
         Column(Modifier.weight(1f)) {
             Text(titulo, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (r == null) Text("Pocos datos", style = MaterialTheme.typography.titleMedium)
-            else Text("${cupUnidad(r.mediana)} ${s.unidad}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            else Text("${cupUnidad(r.mediana)} ${unidadLegible(s.unidad)}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             if (r != null) Text("${respaldo(r)} · de ${cupUnidad(r.minimo)} a ${cupUnidad(r.maximo)}", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -502,7 +502,7 @@ internal fun CuadroDivisa(nombre: String, serie: SerieProducto?, elegido: Boolea
     val r = serie?.referencia
     val cambio = serie?.let { Tasas.cambio(it.semanaAnterior, it.semanaActual) }
     androidx.compose.material3.Surface(color = if (elegido) c.primaryContainer else c.surfaceContainer,
-        contentColor = if (elegido) c.onPrimaryContainer else c.onSurface, shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
+        contentColor = if (elegido) c.onPrimaryContainer else c.onSurface, shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
         modifier = modifier.semantics { selected = elegido }.clickable(onClickLabel = "Ver la gráfica del $nombre", onClick = alElegir)) {
         Column(Modifier.padding(12.dp)) {
             Text(nombre, style = MaterialTheme.typography.labelLarge)

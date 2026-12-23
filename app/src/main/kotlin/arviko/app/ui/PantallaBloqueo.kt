@@ -10,6 +10,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -43,7 +44,7 @@ fun TecladoPin(titulo: String, subtitulo: String?, error: String?, alCompletar: 
     LaunchedEffect(error) { if (error != null) pin = "" }
     // Vibración corta al pulsar, como el teclado del teléfono (respeta el ajuste del sistema; sin permisos).
     val vista = androidx.compose.ui.platform.LocalView.current
-    Column(Modifier.fillMaxSize().background(c.background).verticalScroll(rememberScrollState()).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
+    Column(Modifier.fillMaxSize().background(c.background).systemBarsPadding().verticalScroll(rememberScrollState()).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center) {
         Mascota(Escena.CANDADO, 110.dp)
         Text(titulo, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 16.dp))

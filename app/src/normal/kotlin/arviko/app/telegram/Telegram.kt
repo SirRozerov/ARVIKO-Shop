@@ -15,6 +15,9 @@ object Telegram {
     @Composable
     fun Bloque(app: ArvikoApp) {}
 
+    @Composable
+    fun EstadoConexion(app: ArvikoApp) {}
+
     fun alAbrir(app: ArvikoApp) {}
 
     suspend fun liberar(app: ArvikoApp) {}

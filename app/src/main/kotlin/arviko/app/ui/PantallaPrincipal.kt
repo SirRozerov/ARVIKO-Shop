@@ -14,6 +14,16 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.add
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -63,8 +73,12 @@ fun PantallaPrincipal(app: ArvikoApp, modo: ModoTema, alCambiarTema: (ModoTema) 
     // Sin animaciones, la pantalla de inicio dura menos (arranque más rápido en móviles sencillos).
     val quieta = sinAnimaciones()
     LaunchedEffect(Unit) { if (inicio) { delay(if (quieta) 500 else 1100); inicio = false } }
-    if (quieta) { if (inicio) PantallaInicio() else Navegacion(app, modo, alCambiarTema, letra, alCambiarLetra) }
-    else Crossfade(targetState = inicio, label = "inicio") { mostrarInicio ->
+    // Ninguna pantalla se enseña hasta que los datos estén abiertos: todas los leen.
+    val esperando = inicio || app.estadoBase != ArvikoApp.EstadoBase.LISTA
+    if (app.estadoBase == ArvikoApp.EstadoBase.NO_DISPONIBLE) AvisoDatosNoDisponibles(
+        alReintentar = { app.abrirBaseEnSegundoPlano() }, alEmpezarDeCero = { app.abrirBaseEnSegundoPlano(deCero = true) })
+    if (quieta) { if (esperando) PantallaInicio() else Navegacion(app, modo, alCambiarTema, letra, alCambiarLetra) }
+    else Crossfade(targetState = esperando, label = "inicio") { mostrarInicio ->
         if (mostrarInicio) PantallaInicio() else Navegacion(app, modo, alCambiarTema, letra, alCambiarLetra)
     }
 }
@@ -92,13 +106,24 @@ private fun Navegacion(app: ArvikoApp, modo: ModoTema, alCambiarTema: (ModoTema)
     val busqueda = remember { EstadoBusqueda() }
     LaunchedEffect(app.tareas.consultaPendiente) { if (app.tareas.consultaPendiente != null) { seccion = Seccion.BUSCAR; comparando = null } }
     // «Atrás» del teléfono: primero cierra Comparar, luego vuelve a Buscar; desde Buscar, sale de la app.
-    androidx.activity.compose.BackHandler(enabled = comparando != null || seccion != Seccion.BUSCAR) {
-        if (comparando != null) comparando = null else seccion = Seccion.BUSCAR
+    androidx.activity.compose.BackHandler(enabled = comparando != null || seccion != Seccion.BUSCAR || busqueda.verGuardadas) {
+        if (comparando != null) comparando = null else if (seccion != Seccion.BUSCAR) seccion = Seccion.BUSCAR else busqueda.salirDeGuardadas()
     }
-    Scaffold(containerColor = MaterialTheme.colorScheme.background    ) { relleno ->
-        // El contenido deja sitio abajo para la barra flotante.
-        val m = Modifier.padding(top = relleno.calculateTopPadding(), bottom = relleno.calculateBottomPadding() + 92.dp)
+    Scaffold(containerColor = MaterialTheme.colorScheme.background, contentWindowInsets = androidx.compose.foundation.layout.WindowInsets.Companion.statusBars.union(
+            androidx.compose.foundation.layout.WindowInsets.Companion.systemBars.union(androidx.compose.foundation.layout.WindowInsets.Companion.displayCutout)
+                .only(androidx.compose.foundation.layout.WindowInsetsSides.Horizontal)),
+        ) { relleno ->
+        val sentido = androidx.compose.ui.platform.LocalLayoutDirection.current
+        // En horizontal la barra de Android (botones) queda a un lado: el contenido y la barra flotante no pasan por debajo.
+        val ladoIzq = relleno.calculateLeftPadding(sentido); val ladoDer = relleno.calculateRightPadding(sentido)
+        val m = Modifier.padding(top = relleno.calculateTopPadding(), start = ladoIzq, end = ladoDer)
+        val densidad = androidx.compose.ui.platform.LocalDensity.current
+        val inferior = androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        var altoBarra by remember { mutableStateOf(70.dp) }
+        // Lo último de cada pantalla (y lo que flota sobre ella) se detiene aquí: el contenido pasa por detrás de la barra.
+        val margen = inferior + SEPARACION_BARRA + altoBarra + 12.dp
         // Cualquier toque despierta a ARVIKO (se mira sin consumir el toque).
+        androidx.compose.runtime.CompositionLocalProvider(LocalMargenBarra provides margen) {
         Box(Modifier.fillMaxSize().pointerInput(Unit) {
             awaitPointerEventScope { while (true) { awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial); Actividad.tocar() } }
         }) {
@@ -122,48 +147,54 @@ private fun Navegacion(app: ArvikoApp, modo: ModoTema, alCambiarTema: (ModoTema)
         else if (arviko.app.BaseCifrada.reiniciada || remember { arviko.app.BaseCifrada.hayAviso(app) }) AvisoDatosReiniciados(app)
         else AvisoVersionNueva(app)
         BarraFlotante(seccion.takeIf { comparando == null }, Modifier.align(Alignment.BottomCenter)
-            .padding(bottom = relleno.calculateBottomPadding() + 12.dp, start = 24.dp, end = 24.dp)) { seccion = it; comparando = null }
+            .padding(bottom = inferior + SEPARACION_BARRA, start = 16.dp + ladoIzq, end = 16.dp + ladoDer)
+            .onSizeChanged { altoBarra = with(densidad) { it.height.toDp() } }) { if (it == Seccion.BUSCAR) busqueda.salirDeGuardadas(); seccion = it; comparando = null }
+        }
         }
     }
 }
 
+private val SEPARACION_BARRA = 12.dp
+
+/** Espacio que ocupa la barra flotante abajo: las pantallas lo dejan al final de lo que se desplaza. */
+internal val LocalMargenBarra = androidx.compose.runtime.compositionLocalOf { 0.dp }
+
 /**
- * Barra de navegación flotante en forma de píldora: icono y nombre de cada sección (más clara para
- * quien no reconoce los iconos). La activa va en una cápsula y su icono da un saltito al elegirla.
- * Si no caben enteros (pantalla estrecha o letra grande) solo se ven los iconos; TalkBack lee el nombre igual.
+ * Barra de secciones flotante en forma de píldora, separada de los bordes y por encima de la barra de Android.
+ * La activa va en una píldora azul que se desliza hasta ella y su icono da un saltito. Si no caben los nombres
+ * (pantalla estrecha o letra grande) quedan solo los iconos; TalkBack lee el nombre igual.
  */
 @Composable
 internal fun BarraFlotante(actual: Seccion?, modifier: Modifier = Modifier, alElegir: (Seccion) -> Unit) {
     val c = MaterialTheme.colorScheme
-    // Los nombres solo si caben enteros (en móviles estrechos o con letra grande, solo iconos).
-    val conNombres = anchoEnLetras() >= 380f
+    val conNombres = anchoEnLetras() >= 330f
     val quieta = sinAnimaciones()
-    androidx.compose.material3.Surface(modifier.fillMaxWidth().widthIn(max = 460.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
-        color = c.surfaceContainerHigh.copy(alpha = 0.96f), shadowElevation = 8.dp, tonalElevation = 2.dp,
-        border = androidx.compose.foundation.BorderStroke(1.dp, c.outline.copy(alpha = 0.5f))) {
+    val forma = androidx.compose.foundation.shape.RoundedCornerShape(50)
+    androidx.compose.material3.Surface(modifier.widthIn(max = 460.dp).fillMaxWidth(), shape = forma,
+        color = c.surfaceContainerHigh, shadowElevation = 8.dp,
+        border = androidx.compose.foundation.BorderStroke(1.dp, c.outline.copy(alpha = 0.6f))) {
         val indice = actual?.ordinal ?: -1
         val pildora by androidx.compose.animation.core.animateFloatAsState(indice.coerceAtLeast(0).toFloat(),
             if (quieta) androidx.compose.animation.core.snap() else androidx.compose.animation.core.spring(dampingRatio = 0.7f, stiffness = 400f), label = "pildora")
-        Row(Modifier.padding(horizontal = 6.dp, vertical = 6.dp).drawBehind {
+        Row(Modifier.padding(6.dp).drawBehind {
             if (indice < 0) return@drawBehind
             val ancho = size.width / Seccion.entries.size
-            drawRoundRect(c.primaryContainer, androidx.compose.ui.geometry.Offset(pildora * ancho, 0f),
+            drawRoundRect(c.primary, androidx.compose.ui.geometry.Offset(pildora * ancho, 0f),
                 androidx.compose.ui.geometry.Size(ancho, size.height), androidx.compose.ui.geometry.CornerRadius(size.height / 2))
-        }, horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically) {
+        }, horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
             Seccion.entries.forEach { s ->
                 val activa = s == actual
                 val escala by androidx.compose.animation.core.animateFloatAsState(if (activa && !quieta) 1.15f else 1f,
                     androidx.compose.animation.core.spring(dampingRatio = 0.45f, stiffness = 500f), label = "salto")
-                val color = if (activa) c.onPrimaryContainer else c.onSurfaceVariant
-                Column(Modifier.weight(1f).height(if (conNombres) 58.dp else 48.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
+                val color = if (activa) Color.White else c.onSurfaceVariant
+                Column(Modifier.weight(1f).height(if (conNombres) 58.dp else 48.dp).clip(forma)
                     .clickable(onClickLabel = s.titulo) { alElegir(s) }
                     .semantics { contentDescription = s.titulo; selected = activa },
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     Icon(s.icono, contentDescription = null, tint = color,
                         modifier = Modifier.size(24.dp).graphicsLayer { scaleX = escala; scaleY = escala })
-                    if (conNombres) Text(s.titulo, style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1,
-                        softWrap = false, fontWeight = if (activa) FontWeight.Bold else FontWeight.Normal)
+                    if (conNombres) Text(s.titulo, fontSize = 10.5.sp, color = color, maxLines = 1,
+                        softWrap = false, fontWeight = if (activa) FontWeight.SemiBold else FontWeight.Medium)
                 }
             }
         }
@@ -299,4 +330,20 @@ private fun AvisoDatosReiniciados(app: ArvikoApp) {
             "por seguridad, solo se pueden abrir en el teléfono donde se crearon. Vuelve a conectar Telegram y elige tus grupos. " +
             "Si tienes una copia de seguridad, puedes restaurarla en Ajustes → Copias de seguridad.") },
         confirmButton = { androidx.compose.material3.TextButton(onClick = { cerrar() }) { Text("Entendido") } })
+}
+
+/** El teléfono no deja abrir los datos ahora mismo (almacén de claves o disco). No se ha perdido nada. */
+@Composable
+internal fun AvisoDatosNoDisponibles(alReintentar: () -> Unit, alEmpezarDeCero: () -> Unit) {
+    var confirmar by remember { mutableStateOf(false) }
+    androidx.compose.material3.AlertDialog(onDismissRequest = {},
+        icon = { Mascota(Escena.PENSAR, 64.dp) },
+        title = { Text(if (confirmar) "¿Empezar de cero?" else "No pude abrir tus datos") },
+        text = { Text(if (confirmar) "ARVIKO empezará vacía y tendrás que elegir tus grupos otra vez. " +
+                "Tus datos de antes no se borran: quedan guardados aparte en este teléfono."
+            else "Siguen guardados en tu teléfono; no se ha borrado nada. A veces el teléfono tarda en dejar abrirlos. " +
+                "Vuelve a intentarlo o reinicia el teléfono.") },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = { if (confirmar) { confirmar = false; alEmpezarDeCero() } else alReintentar() }) {
+            Text(if (confirmar) "Empezar de cero" else "Volver a intentar") } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = { confirmar = !confirmar }) { Text(if (confirmar) "Volver" else "Empezar de cero") } })
 }

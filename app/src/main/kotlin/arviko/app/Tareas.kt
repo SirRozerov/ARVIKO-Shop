@@ -107,6 +107,18 @@ class Tareas(private val app: ArvikoApp) {
     /** Al terminar una lectura de Telegram: si se pidió recalcular mientras tanto, se hace ahora. */
     fun alTerminarLectura() { recalcularDespues?.let { t -> recalcularDespues = null; recalcular(t) } }
 
+    private var recalculadoAlAbrir = false
+
+    /**
+     * Tras actualizar la app, lo guardado se relee solo con las reglas nuevas. Una vez por arranque: si
+     * fallara, no se queda repitiéndolo, y en Buscar sigue el botón para hacerlo a mano.
+     */
+    fun recalcularTrasActualizar(pendientes: Int) {
+        if (pendientes == 0 || recalculadoAlAbrir || trabajando) return
+        recalculadoAlAbrir = true
+        recalcular()
+    }
+
     fun recalcular(todos: Boolean = false) {
         if (trabajando) return
         if (arviko.app.telegram.Telegram.ocupado) {

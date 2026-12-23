@@ -51,6 +51,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.selection.toggleable
 import arviko.app.ArvikoApp
 import arviko.app.ui.Iconos
 import arviko.datos.OpcionesImportacion
@@ -63,7 +69,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import org.drinkless.tdlib.TdApi
 import java.time.Instant
-import java.time.ZoneId
 
 /** Conexión directa con Telegram: solo lectura de los grupos que elija el usuario. */
 object Telegram {
@@ -77,7 +82,7 @@ object Telegram {
     /** Deslizar para refrescar en Buscar: lee lo nuevo de los grupos (si hay sesión y no se está leyendo ya). */
     fun refrescar(app: ArvikoApp) {
         if (leyendo != null) return
-        val tg = cliente(app)
+        val tg = cliente(app).also { it.reintentarClave() }
         // Si Telegram aún se está conectando (p. ej. justo al abrir), se espera un poco en vez de no hacer nada.
         if (tg.estado.value is TdApi.AuthorizationStateReady) { lanzar(app, tg, null); return }
         alcanceApp.launch {
@@ -123,12 +128,12 @@ object Telegram {
     private val alcanceApp = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Default)
 
     /** Lectura en curso (también la automática al abrir): texto de progreso o null. */
-    var leyendo by mutableStateOf<String?>(null); private set
+    var leyendo by mutableStateOf<String?>(null); internal set
     /** Cuánto lleva la lectura, de 0 a 1 (estimado por la fecha a la que ya se llegó en cada grupo). */
-    var porcentaje by mutableStateOf(0f); private set
-    var resultado by mutableStateOf<String?>(null); private set
-    var errorLectura by mutableStateOf<String?>(null); private set
-    var nuevosLeidos by mutableStateOf<Int?>(null); private set
+    var porcentaje by mutableStateOf(0f); internal set
+    var resultado by mutableStateOf<String?>(null); internal set
+    var errorLectura by mutableStateOf<String?>(null); internal set
+    var nuevosLeidos by mutableStateOf<Int?>(null); internal set
 
     /** Al abrir la app: si hay sesión y grupos elegidos y pasaron más de 15 minutos, lee lo nuevo sola. */
     fun alAbrir(app: ArvikoApp) {
@@ -140,7 +145,8 @@ object Telegram {
         alcanceApp.launch {
             // En teléfonos modestos, primero se deja que la pantalla aparezca y luego se carga Telegram.
             if (arviko.app.Gama.modesta) kotlinx.coroutines.delay(4_000)
-            val tg = cliente(app)
+            if (runCatching { app.db }.isFailure) return@launch
+            val tg = cliente(app).also { it.reintentarClave() }
             val listo = kotlinx.coroutines.withTimeoutOrNull(20_000) {
                 tg.estado.first { it is TdApi.AuthorizationStateReady || it is TdApi.AuthorizationStateWaitPhoneNumber }
             }
@@ -189,7 +195,8 @@ object Telegram {
         if (leyendo != null || app.tareas.trabajando) return true
         val prefs = app.getSharedPreferences("telegram", Context.MODE_PRIVATE)
         if (prefs.getStringSet("grupos", emptySet()).isNullOrEmpty()) return true
-        val tg = cliente(app)
+        if (runCatching { app.db }.isFailure) return false
+        val tg = cliente(app).also { it.reintentarClave() }
         val listo = kotlinx.coroutines.withTimeoutOrNull(30_000) {
             tg.estado.first { it is TdApi.AuthorizationStateReady || it is TdApi.AuthorizationStateWaitPhoneNumber }
         }
@@ -209,7 +216,7 @@ object Telegram {
         val elegidos = prefs.getStringSet("grupos", emptySet())!!.mapNotNull { it.toLongOrNull() }.toSet()
         val grupos = (gruposConocidos ?: tg.grupos()).filter { it.chatId in elegidos }
         val limite = Instant.now().minusSeconds(app.ajustes.diasMaximos * 86_400L).epochSecond
-        val zona = ZoneId.systemDefault()
+        val zona = arviko.motor.modelo.DiaCuba.ZONA
         val resumen = mutableListOf<String>()
         // «Leer más antiguo»: esta vez se leen todos los días elegidos en Ajustes (lo repetido no se guarda dos veces).
         val antiguo = prefs.getBoolean("leer_antiguo", false)
@@ -378,7 +385,7 @@ object Telegram {
      * (por si ahora dicen «agotado»). Pocas peticiones: solo lo guardado, de 100 en 100.
      */
     private suspend fun revisarGuardados(app: ArvikoApp, tg: ClienteTelegram, grupos: List<ClienteTelegram.GrupoTg>) {
-        val zona = ZoneId.systemDefault()
+        val zona = arviko.motor.modelo.DiaCuba.ZONA
         for ((chatOrigen, ids) in app.guardados.mensajesGuardados()) {
             val g = grupos.firstOrNull { ClienteTelegram.idExportacion(it.chatId) == chatOrigen } ?: continue
             for (lote in ids.chunked(100)) {
@@ -473,6 +480,7 @@ object Telegram {
         val tg = cliente(app)
         val estado by tg.estado.collectAsState()
         val faltanClaves by tg.faltanClaves.collectAsState()
+        val claveNoDisponible by tg.claveNoDisponible.collectAsState()
         val oficialRechazada by tg.oficialRechazada.collectAsState()
         // Plan B: Telegram rechazó la clave de ARVIKO. Se cierra esta conexión y el asistente pide la propia.
         LaunchedEffect(oficialRechazada) { if (oficialRechazada) cambiarClaves(app) }
@@ -482,6 +490,10 @@ object Telegram {
         var error by remember { mutableStateOf<String?>(null) }
         var trabajando by remember { mutableStateOf(false) }
         var grupos by remember { mutableStateOf<List<ClienteTelegram.GrupoTg>>(emptyList()) }
+        var ofertasPorGrupo by remember { mutableStateOf<Map<Long, Int>>(emptyMap()) }
+        LaunchedEffect(app.tareas.terminadas, grupos.size) {
+            ofertasPorGrupo = withContext(Dispatchers.IO) { runCatching { app.db.dao().ofertasPorChat().associate { it.chatId to it.ofertas } }.getOrDefault(emptyMap()) }
+        }
         val prefs = remember { app.getSharedPreferences("telegram", Context.MODE_PRIVATE) }
         var elegidos by remember { mutableStateOf(prefs.getStringSet("grupos", emptySet())!!.mapNotNull { it.toLongOrNull() }.toSet()) }
         var progreso by remember { mutableStateOf<String?>(null) }
@@ -501,23 +513,8 @@ object Telegram {
             trabajando = false
         }
 
-        Card(Modifier.fillMaxWidth().then(if (arviko.app.ui.Animaciones.reducir) Modifier else Modifier.animateContentSize()), shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = c.surfaceContainer)) {
-            Column(Modifier.padding(18.dp)) {
-                // Cabecera con el estado de la conexión.
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(40.dp).clip(CircleShape).background(c.primaryContainer), contentAlignment = Alignment.Center) {
-                        Icon(Iconos.Mensaje, null, tint = c.onPrimaryContainer, modifier = Modifier.size(20.dp))
-                    }
-                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                        Text("Telegram", style = MaterialTheme.typography.titleMedium)
-                        val listo = estado is TdApi.AuthorizationStateReady
-                        Text(if (listo) "Conectado" else "Sin conectar", style = MaterialTheme.typography.labelMedium,
-                            color = if (listo) c.secondary else c.onSurfaceVariant)
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-
+        Column(Modifier.fillMaxWidth().then(if (arviko.app.ui.Animaciones.reducir) Modifier else Modifier.animateContentSize())) {
+            Column {
                 val enEntrada = estado is TdApi.AuthorizationStateWaitPhoneNumber || estado is TdApi.AuthorizationStateWaitCode ||
                     estado is TdApi.AuthorizationStateWaitPassword
                 // «¡Listo!» solo justo después de entrar (no cada vez que se abre la pantalla).
@@ -531,7 +528,11 @@ object Telegram {
                 Column(Modifier.fillMaxWidth().bringIntoViewRequester(traer)) {
                 when (val e = estado) {
                     null, is TdApi.AuthorizationStateWaitTdlibParameters ->
-                        if (faltanClaves) {
+                        if (claveNoDisponible) {
+                            GuiaEntrada("El teléfono no me dejó abrir tu sesión de Telegram. Sigue guardada: no hace falta conectarse otra vez. Vuelve a intentarlo o reinicia el teléfono.",
+                                arviko.app.ui.Escena.PENSAR, "")
+                            TextButton(onClick = { tg.reintentarClave() }) { Text("Volver a intentar") }
+                        } else if (faltanClaves) {
                             if (arviko.app.telegram.oficial.ClaveOficial.incluida) AvisoPlanB(app)
                             AsistenteClaves.Mostrar(app) { tg.clavesListas() }
                         } else Cargando("Preparando la conexión…")
@@ -560,86 +561,12 @@ object Telegram {
                     }
                     is TdApi.AuthorizationStateReady -> {
                         LaunchedEffect(Unit) { if (grupos.isEmpty()) intentar { grupos = tg.grupos() } }
-                        if (vioEntrada) GuiaEntrada(null, arviko.app.ui.Escena.BAILE, "¡Listo! Ya estás dentro. Ahora elige tus grupos.")
-                        Text("Elige los grupos de los que quieres ver ofertas.", style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
-                        if (grupos.isEmpty() && trabajando) Cargando("Buscando tus grupos…")
-                        var filtro by remember { mutableStateOf("") }
-                        fun guardarElegidos(n: Set<Long>) {
-                            elegidos = n
-                            prefs.edit().putStringSet("grupos", n.map { it.toString() }.toSet()).apply()
-                        }
-                        val clave = filtro.trim().lowercase()
-                        val visibles = if (clave.isEmpty()) grupos else grupos.filter { it.nombre.lowercase().contains(clave) }
-                        if (grupos.size > 5) {
-                            OutlinedTextField(filtro, { filtro = it }, Modifier.fillMaxWidth().padding(top = 10.dp), singleLine = true,
-                                placeholder = { Text("Buscar grupo") }, leadingIcon = { Icon(Iconos.Buscar, null, Modifier.size(18.dp)) },
-                                shape = RoundedCornerShape(14.dp))
-                        }
-                        // FlowRow: con letra muy grande «Todos» y «Ninguno» bajan de línea en vez de partir el texto.
-                        if (grupos.isNotEmpty()) androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(top = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
-                            Text("${elegidos.count { id -> grupos.any { it.chatId == id } }} de ${grupos.size} elegidos",
-                                style = MaterialTheme.typography.labelMedium, color = c.onSurfaceVariant)
-                            Row {
-                                TextButton(onClick = { guardarElegidos(elegidos + visibles.map { it.chatId }) }) { Text("Todos") }
-                                TextButton(onClick = { guardarElegidos(elegidos - visibles.map { it.chatId }.toSet()) }) { Text("Ninguno") }
-                            }
-                        }
-                        // Caja de altura fija (unos 5 grupos) con su propio desplazamiento: con 30 grupos no se alarga la pantalla.
-                        Surface(color = c.surfaceContainerLow, shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.fillMaxWidth().heightIn(max = if (arviko.app.ui.pocoAncho()) 480.dp else 330.dp)) {
-                            Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(8.dp)) {
-                                val (compraventa, otros) = visibles.partition { ClienteTelegram.esCompraventa(it.nombre) }
-                                listOf("Compraventa" to compraventa, "Otros grupos" to otros).filter { it.second.isNotEmpty() }.forEach { (titulo, lista) ->
-                                    Text(titulo, style = MaterialTheme.typography.labelLarge, color = c.primary, modifier = Modifier.padding(start = 6.dp, top = 6.dp, bottom = 6.dp))
-                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        lista.forEach { g ->
-                                            FilaGrupo(g, g.chatId in elegidos) { v -> guardarElegidos(if (v) elegidos + g.chatId else elegidos - g.chatId) }
-                                        }
-                                    }
-                                }
-                                if (visibles.isEmpty() && grupos.isNotEmpty()) Text("Ningún grupo con ese nombre.", style = MaterialTheme.typography.bodySmall,
-                                    color = c.onSurfaceVariant, modifier = Modifier.padding(8.dp))
-                            }
-                        }
-                        val textoLectura = leyendo
-                        if (textoLectura != null) {
-                            Surface(color = c.secondaryContainer, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(top = 14.dp)) {
-                                Column(Modifier.padding(12.dp)) {
-                                    // ARVIKO baila mientras lee tus grupos.
-                                    arviko.app.ui.Mascota(arviko.app.ui.Escena.BAILE, 72.dp, Modifier.align(Alignment.CenterHorizontally))
-                                    arviko.app.ui.OfertasCayendo((porcentaje * 20).toInt(), Modifier.align(Alignment.CenterHorizontally))
-                                    Text(textoLectura, style = MaterialTheme.typography.bodyMedium, color = c.onSecondaryContainer)
-                                    LinearProgressIndicator(progress = { porcentaje }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
-                                    Text("Puedes cambiar de pantalla o salir de la app: la lectura sigue y lo nuevo aparece en Buscar.",
-                                        style = MaterialTheme.typography.bodySmall, color = c.onSecondaryContainer.copy(alpha = 0.8f), modifier = Modifier.padding(top = 6.dp))
-                                }
-                            }
-                        } else (errorLectura ?: resultado ?: progreso)?.let {
-                            if (errorLectura == null && resultado != null) nuevosLeidos?.let { n ->
-                                Column(Modifier.padding(top = 12.dp)) { arviko.app.ui.ResumenLeidas(n, "leidas$ultima", "mensajes nuevos") }
-                            }
-                            Text(it, style = MaterialTheme.typography.bodySmall, color = c.secondary, modifier = Modifier.padding(top = 12.dp))
-                        }
-                        Button(enabled = !trabajando && leyendo == null && elegidos.isNotEmpty(), modifier = Modifier.hundir().fillMaxWidth().padding(top = 14.dp).height(52.dp),
-                            shape = RoundedCornerShape(16.dp), onClick = {
-                                pedirAvisos()
-                                lanzar(app, tg, grupos.ifEmpty { null })
-                            }) {
-                            Icon(Iconos.Importar, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
-                            Text(if (elegidos.isEmpty()) "Elige al menos un grupo" else "Leer lo nuevo de ${elegidos.size} grupo(s)")
-                        }
-                        if (ultima > 0 && leyendo == null) TextButton(onClick = {
-                            prefs.edit().putBoolean("leer_antiguo", true).apply(); lanzar(app, tg, grupos.ifEmpty { null })
-                        }) { Text("Leer más antiguo (hasta ${app.ajustes.diasMaximos} días)") }
-                        if (ultima > 0) Text("Última lectura: " + java.time.format.DateTimeFormatter.ofPattern("d MMM, HH:mm", java.util.Locale.forLanguageTag("es-ES"))
-                            .format(Instant.ofEpochSecond(ultima).atZone(ZoneId.systemDefault())),
-                            style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
-                        HorizontalDivider(Modifier.padding(vertical = 12.dp), color = c.outlineVariant)
-                        Text("La primera vez se leen las últimas 2 semanas (con «Leer más antiguo», hasta ${app.ajustes.diasMaximos} días); después, solo lo nuevo. Al abrir la app se ponen al día solos si pasaron más de 15 minutos. ARVIKO nunca envía mensajes. Cuando abres un anuncio en detalle, Telegram lo cuenta como visto, igual que si lo abrieras allí. Los grupos que protegen su contenido no aparecen.",
-                            style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
-                        TextButton(onClick = { intentar { tg.cerrarSesion(); grupos = emptyList()
-                            app.getSharedPreferences("telegram", Context.MODE_PRIVATE).edit().remove("ultima").apply() } }) { Text("Cerrar sesión de Telegram", color = c.error) }
+                        ListoGrupos(app.ajustes.diasMaximos, grupos, elegidos, ofertasPorGrupo, ultima, vioEntrada, trabajando, progreso,
+                            alElegir = { n -> elegidos = n; prefs.edit().putStringSet("grupos", n.map { it.toString() }.toSet()).apply() },
+                            alLeer = { pedirAvisos(); lanzar(app, tg, grupos.ifEmpty { null }) },
+                            alLeerAntiguo = { prefs.edit().putBoolean("leer_antiguo", true).apply(); lanzar(app, tg, grupos.ifEmpty { null }) },
+                            alCerrarSesion = { intentar { tg.cerrarSesion(); grupos = emptyList()
+                                app.getSharedPreferences("telegram", Context.MODE_PRIVATE).edit().remove("ultima").apply() } })
                     }
                     is TdApi.AuthorizationStateLoggingOut, is TdApi.AuthorizationStateClosing -> Cargando("Cerrando sesión…")
                     // Tras cerrar sesión TDLib queda cerrado: se empieza un cliente nuevo (vuelve a pedir el número).
@@ -715,7 +642,7 @@ object Telegram {
 
     /** Número → Código → Contraseña, con el paso actual resaltado. */
     @Composable
-    private fun Pasos(actual: Int) {
+    internal fun Pasos(actual: Int) {
         val c = MaterialTheme.colorScheme
         Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             listOf("Número", "Código", "Contraseña").forEachIndexed { i, nombre ->
@@ -735,7 +662,7 @@ object Telegram {
     }
 
     @Composable
-    private fun Paso(etiqueta: String, ayuda: String, valor: String, alCambiar: (String) -> Unit, teclado: KeyboardType, trabajando: Boolean,
+    internal fun Paso(etiqueta: String, ayuda: String, valor: String, alCambiar: (String) -> Unit, teclado: KeyboardType, trabajando: Boolean,
                      boton: String, oculto: Boolean = false, delante: (@Composable () -> Unit)? = null, alEnviar: () -> Unit) {
         Column {
             var ver by remember { mutableStateOf(false) }
@@ -756,7 +683,7 @@ object Telegram {
 
     /** Bandera y prefijo delante del número; al tocarlo, la lista de países. */
     @Composable
-    private fun SelectorPais(pais: Pais, alElegir: (Pais) -> Unit) {
+    internal fun SelectorPais(pais: Pais, alElegir: (Pais) -> Unit) {
         var abierto by remember { mutableStateOf(false) }
         Box {
             Row(Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = "Cambiar país") { abierto = true }
@@ -795,26 +722,124 @@ object Telegram {
         }
     }
 
-    /** Un grupo como fila seleccionable: fondo y marca cuando está elegido. */
+    /** Lo que se ve con la sesión abierta: leer, grupos y cerrar sesión. Aparte de [Bloque] para poder probarlo con datos falsos. */
     @Composable
-    private fun FilaGrupo(g: ClienteTelegram.GrupoTg, elegido: Boolean, alCambiar: (Boolean) -> Unit) {
+    internal fun ListoGrupos(diasMaximos: Int, grupos: List<ClienteTelegram.GrupoTg>, elegidos: Set<Long>, ofertasPorGrupo: Map<Long, Int>, ultima: Long,
+                             vioEntrada: Boolean, trabajando: Boolean, progreso: String?, alElegir: (Set<Long>) -> Unit, alLeer: () -> Unit,
+                             alLeerAntiguo: () -> Unit, alCerrarSesion: () -> Unit) {
         val c = MaterialTheme.colorScheme
-        val fondo by animateColorAsState(if (elegido) c.primaryContainer else c.surfaceContainerHigh, label = "fondo")
-        Surface(color = fondo, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { alCambiar(!elegido) }) {
-            Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(arviko.app.ui.grupoCorto(g.nombre), style = MaterialTheme.typography.bodyLarge, maxLines = 2,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        color = if (elegido) c.onPrimaryContainer else c.onSurface)
-                    if (g.archivado) Text("En chats archivados", style = MaterialTheme.typography.labelSmall,
-                        color = if (elegido) c.onPrimaryContainer.copy(alpha = 0.8f) else c.onSurfaceVariant)
+            var filtro by remember { mutableStateOf("") }
+            val nElegidos = elegidos.count { id -> grupos.any { it.chatId == id } }
+            val formatoUltima = java.time.format.DateTimeFormatter.ofPattern("d MMM, h:mm a", java.util.Locale.forLanguageTag("es-ES"))
+            val textoLectura = leyendo
+            // Lámina azul: leer lo nuevo (o el avance mientras lee).
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF0B3FA6)).padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(textoLectura ?: if (elegidos.isEmpty()) "Elige al menos un grupo" else "Leer lo nuevo de $nElegidos ${if (nElegidos == 1) "grupo" else "grupos"}",
+                            fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White, letterSpacing = (-0.2).sp)
+                        if (textoLectura == null && ultima > 0) Text("Última lectura: " + formatoUltima.format(Instant.ofEpochSecond(ultima).atZone(arviko.motor.modelo.DiaCuba.ZONA)),
+                            fontSize = 13.sp, color = Color(0xFFCFE0FF), modifier = Modifier.padding(top = 2.dp))
+                        if (textoLectura == null) Box(Modifier.padding(top = 10.dp).heightIn(min = 48.dp).then(
+                            if (!trabajando && elegidos.isNotEmpty()) Modifier.clickable(onClickLabel = "Leer ahora") { alLeer() } else Modifier),
+                            contentAlignment = Alignment.CenterStart) {
+                            Row(Modifier.clip(RoundedCornerShape(10.dp)).background(if (!trabajando && elegidos.isNotEmpty()) Color.White else Color(0x66FFFFFF)).padding(horizontal = 16.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Iconos.Importar, null, Modifier.size(16.dp), tint = Color(0xFF0A56CC))
+                                Text("Leer ahora", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0A56CC))
+                            }
+                        }
+                    }
+                    // ARVIKO baila mientras lee tus grupos.
+                    arviko.app.ui.Mascota(if (textoLectura != null) arviko.app.ui.Escena.BAILE else arviko.app.ui.Escena.REPOSO, 72.dp)
                 }
-                Spacer(Modifier.width(8.dp))
-                Box(Modifier.size(24.dp).clip(CircleShape).background(if (elegido) c.primary else Color.Transparent), contentAlignment = Alignment.Center) {
-                    if (elegido) Icon(Iconos.Hecho, null, Modifier.size(16.dp), tint = c.onPrimary)
-                    else Box(Modifier.size(22.dp).clip(CircleShape).background(c.outlineVariant))
+                if (textoLectura != null) {
+                    arviko.app.ui.OfertasCayendo((porcentaje * 20).toInt(), Modifier.align(Alignment.CenterHorizontally))
+                    LinearProgressIndicator(progress = { porcentaje }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), color = Color.White, trackColor = Color(0x44FFFFFF))
+                    Text("Puedes cambiar de pantalla o salir de la app: la lectura sigue y lo nuevo aparece en Buscar.",
+                        fontSize = 12.sp, color = Color(0xFFCFE0FF), modifier = Modifier.padding(top = 6.dp))
                 }
             }
+            if (textoLectura == null) (errorLectura ?: resultado ?: progreso)?.let {
+                if (errorLectura == null && resultado != null) nuevosLeidos?.let { n ->
+                    Column(Modifier.padding(top = 12.dp, start = 8.dp)) { arviko.app.ui.ResumenLeidas(n, "leidas$ultima", "mensajes nuevos") }
+                }
+                Text(it, style = MaterialTheme.typography.bodySmall, color = c.secondary, modifier = Modifier.padding(top = 8.dp, start = 8.dp))
+            }
+            if (ultima > 0 && leyendo == null) Row(Modifier.fillMaxWidth().padding(top = 3.dp).heightIn(min = 58.dp).clip(RoundedCornerShape(12.dp)).background(c.surfaceContainer)
+                .clickable(onClickLabel = "Leer más antiguo") { alLeerAntiguo() }.padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("Leer más antiguo, hasta ${diasMaximos} días", fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                Icon(Iconos.Abajo, null, Modifier.size(16.dp).graphicsLayer { rotationZ = -90f }, tint = c.onSurfaceVariant)
+            }
+            if (vioEntrada) Box(Modifier.padding(top = 8.dp)) { GuiaEntrada(null, arviko.app.ui.Escena.BAILE, "¡Listo! Ya estás dentro. Ahora elige tus grupos.") }
+            // FlowRow: con letra muy grande «Todos» y «Ninguno» bajan de línea en vez de partir el texto.
+            val clave = filtro.trim().lowercase()
+            val visibles = if (clave.isEmpty()) grupos else grupos.filter { it.nombre.lowercase().contains(clave) }
+            androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(start = 8.dp, top = 14.dp), horizontalArrangement = Arrangement.SpaceBetween,
+                itemVerticalAlignment = Alignment.CenterVertically) {
+                Text("Tus grupos", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp)
+                if (grupos.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("$nElegidos de ${grupos.size}", fontSize = 13.sp, color = c.onSurfaceVariant, modifier = Modifier.padding(end = 4.dp))
+                    TextButton(onClick = { alElegir(elegidos + visibles.map { it.chatId }) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Todos") }
+                    TextButton(onClick = { alElegir(elegidos - visibles.map { it.chatId }.toSet()) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Ninguno") }
+                }
+            }
+            if (grupos.isEmpty() && trabajando) Cargando("Buscando tus grupos…")
+            if (grupos.size > 5) Row(Modifier.fillMaxWidth().padding(top = 2.dp).heightIn(min = 46.dp).clip(RoundedCornerShape(14.dp)).background(c.surfaceContainerHigh).padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(Iconos.Buscar, null, Modifier.size(18.dp), tint = c.onSurfaceVariant)
+                Box(Modifier.weight(1f)) {
+                    if (filtro.isEmpty()) Text("Buscar grupo", fontSize = 15.sp, color = c.onSurfaceVariant)
+                    androidx.compose.foundation.text.BasicTextField(filtro, { filtro = it }, Modifier.fillMaxWidth().semantics { contentDescription = "Buscar grupo" }, singleLine = true,
+                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 15.sp, color = c.onSurface), cursorBrush = androidx.compose.ui.graphics.SolidColor(c.secondary))
+                }
+            }
+            // Caja de altura fija (unos 5 grupos) con su propio desplazamiento: con 30 grupos no se alarga la pantalla.
+            Column(Modifier.fillMaxWidth().padding(top = 3.dp).heightIn(max = if (arviko.app.ui.pocoAncho()) 480.dp else 360.dp)
+                .verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                val (compraventa, otros) = visibles.partition { ClienteTelegram.esCompraventa(it.nombre) }
+                listOf("Compraventa" to compraventa, "Otros grupos" to otros).filter { it.second.isNotEmpty() }.forEach { (titulo, lista) ->
+                    if (compraventa.isNotEmpty() && otros.isNotEmpty()) Text(titulo, fontSize = 13.sp, color = c.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, top = 6.dp))
+                    lista.forEach { g -> FilaGrupo(g, g.chatId in elegidos, ofertasPorGrupo[g.chatId]) { v -> alElegir(if (v) elegidos + g.chatId else elegidos - g.chatId) } }
+                }
+                if (visibles.isEmpty() && grupos.isNotEmpty()) Text("Ningún grupo con ese nombre.", style = MaterialTheme.typography.bodySmall,
+                    color = c.onSurfaceVariant, modifier = Modifier.padding(8.dp))
+            }
+            Text("Solo se leen los grupos que elijas. No se guardan nombres ni teléfonos.", fontSize = 13.sp, color = c.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, top = 10.dp))
+            Text("La primera vez se leen las últimas 2 semanas (con «Leer más antiguo», hasta ${diasMaximos} días); después, solo lo nuevo. Al abrir la app se ponen al día solos si pasaron más de 15 minutos. ARVIKO nunca envía mensajes. Cuando abres un anuncio en detalle, Telegram lo cuenta como visto, igual que si lo abrieras allí. Los grupos que protegen su contenido no aparecen.",
+                style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, top = 6.dp))
+            TextButton(onClick = alCerrarSesion, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cerrar sesión de Telegram", color = c.error) }
+    }
+
+    /** Un grupo como fila del boceto: círculo con su inicial, nombre y el interruptor. */
+    @Composable
+    private fun FilaGrupo(g: ClienteTelegram.GrupoTg, elegido: Boolean, ofertas: Int?, alCambiar: (Boolean) -> Unit) {
+        val c = MaterialTheme.colorScheme
+        val nombre = arviko.app.ui.grupoCorto(g.nombre)
+        Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).clip(RoundedCornerShape(12.dp)).background(c.surfaceContainer)
+            .toggleable(elegido, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = alCambiar).padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(40.dp).clip(CircleShape).background(if (elegido) c.primary else c.surfaceContainerHighest), contentAlignment = Alignment.Center) {
+                Text(nombre.firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "?", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = if (elegido) Color.White else c.onSurfaceVariant)
+            }
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text(nombre, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Text(listOfNotNull(ofertas?.let { if (it == 1) "1 oferta" else "$it ofertas" }, if (g.archivado) "En chats archivados" else if (elegido) "Se lee" else "No se lee").joinToString(" · "), fontSize = 12.5.sp, color = c.onSurfaceVariant)
+            }
+            androidx.compose.material3.Switch(elegido, null)
+        }
+    }
+
+    /** «● Telegram conectado» junto al título de Importar. */
+    @Composable
+    fun EstadoConexion(app: ArvikoApp) {
+        val estado by cliente(app).estado.collectAsState()
+        val c = MaterialTheme.colorScheme
+        val listo = estado is TdApi.AuthorizationStateReady
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.size(7.dp).clip(CircleShape).background(if (listo) arviko.app.ui.verdeAhorroColor() else c.onSurfaceVariant))
+            Text(if (listo) "Telegram conectado" else "Sin conectar", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = if (listo) arviko.app.ui.verdeAhorroColor() else c.onSurfaceVariant)
         }
     }
 }

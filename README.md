@@ -35,12 +35,13 @@ tu teléfono**: sin servidor, sin cuentas, sin publicidad.
 ## Capturas
 
 <div align="center">
-<img src="docs/img/captura-buscar.jpg" width="200" alt="Buscar: tasa de hoy y ofertas con etiquetas Nuevo hoy, Bajó de precio y precio puesto en casa">
-<img src="docs/img/captura-tendencias.jpg" width="200" alt="Tendencias: dólar, euro y MLC con su gráfica">
-<img src="docs/img/captura-lista.jpg" width="200" alt="Lista de la compra con el total estimado">
-<img src="docs/img/captura-ajustes.jpg" width="200" alt="Ajustes de ARVIKO Shop 0.21.0">
+<img src="docs/img/captura-buscar.jpg" width="200" alt="Buscar: filtros siempre a la vista y ofertas de arroz con su precio por libra y sus etiquetas">
+<img src="docs/img/captura-tendencias.jpg" width="200" alt="Tendencias: el dólar de tus grupos con su gráfica de los últimos días">
+<img src="docs/img/captura-lista.jpg" width="200" alt="Lista de la compra por grupo, con la moneda de cada precio y el total">
+<img src="docs/img/captura-foto.jpg" width="200" alt="La foto de la lista para compartir, sin vendedores, grupos ni teléfonos">
+<img src="docs/img/captura-ajustes.jpg" width="200" alt="Ajustes de ARVIKO Shop 0.24.0">
 
-<sub>Buscar · Tendencias · Lista de la compra · Ajustes. Capturas de ARVIKO Shop 0.21.0: <b>imágenes ilustrativas con datos inventados</b> (grupos, precios y tasas de ejemplo).</sub>
+<sub>Buscar · Tendencias · Lista de la compra · Foto para compartir · Ajustes. Capturas de ARVIKO Shop 0.24.0: <b>imágenes ilustrativas con datos inventados</b> (grupos, precios y tasas de ejemplo).</sub>
 </div>
 
 ## Conoce a ARVIKO
@@ -123,7 +124,7 @@ de los precios sospechosos.
 3. **Elige tus grupos** de compraventa y pulsa «Leer». La primera vez lee las últimas 2 semanas (con «Leer más antiguo» puedes ir más atrás);
    después, solo lo nuevo, y se pone al día solo al abrir la app.
 
-> ℹ️ Necesitas un teléfono con Android 7 o superior y procesador de 64 bits (casi todos los actuales).
+> ℹ️ Necesitas un teléfono con Android 7 o superior. Funciona en procesadores de 32 y de 64 bits (desde la 0.22).
 
 ## Privacidad
 
@@ -140,7 +141,7 @@ SHA-256 del certificado de firma es:
 
 `d9:58:dd:fb:07:c9:67:17:eb:99:77:bd:4c:b7:7f:1b:d8:e4:5a:6d:4f:61:fd:89:7f:93:91:4f:6c:97:0d:38`
 
-Puedes comprobarla con `apksigner verify --print-certs ARVIKO-Shop-beta-X.Y.Z.apk`. Android no deja
+Puedes comprobarla con `apksigner verify --print-certs ARVIKO-Shop-X.Y.Z.apk`. Android no deja
 instalar una actualización encima si la firma no coincide.
 
 ## Preguntas frecuentes

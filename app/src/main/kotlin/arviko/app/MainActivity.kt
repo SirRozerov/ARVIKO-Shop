@@ -58,7 +58,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         val app = application as ArvikoApp
-        if (savedInstanceState == null) app.abrirBaseEnSegundoPlano()
+        app.abrirBaseEnSegundoPlano()
         // Con Telegram conectado, al abrir se leen solos los mensajes nuevos (si pasaron 15 minutos).
         if (savedInstanceState == null) arviko.app.telegram.Telegram.alAbrir(app)
         abrirConsulta(intent)

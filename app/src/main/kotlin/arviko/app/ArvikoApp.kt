@@ -13,11 +13,22 @@ import androidx.compose.runtime.setValue
 
 /** Punto de entrada: una sola base de datos, privada de la app y cifrada (SQLCipher, desde la 0.14). */
 class ArvikoApp : Application() {
-    val db: ArvikoDatabase by lazy {
+    private val alAbrirBase = Any()
+    private val baseAbierta = lazy(alAbrirBase) {
         // Base cifrada con SQLCipher (0.14): si viene en claro de una versión anterior, se cifra antes de abrirla.
-        BaseCifrada.prepararSiHaceFalta(this)
-        Room.databaseBuilder<ArvikoDatabase>(this, getDatabasePath("arviko.db").absolutePath)
-            .openHelperFactory(net.zetetic.database.sqlcipher.SupportOpenHelperFactory(BaseCifrada.frase(this)))
+        BaseCifrada.abrir(this, ::construirBase, estaVacia = ::sinDatosDeLaPersona, cerrar = { it.close() })
+    }
+    /** Lanza [BaseNoDisponible] si ahora no se puede abrir; la próxima vez que se pida se vuelve a intentar. */
+    val db: ArvikoDatabase by baseAbierta
+
+    private fun sinDatosDeLaPersona(b: ArvikoDatabase): Boolean =
+        listOf("grupo", "favorito", "busqueda_guardada", "lista_compra", "alerta").none { tabla ->
+            b.openHelper.writableDatabase.query("SELECT 1 FROM $tabla LIMIT 1").use { it.moveToFirst() }
+        }
+
+    private fun construirBase(clave: ByteArray): ArvikoDatabase {
+        val base = Room.databaseBuilder<ArvikoDatabase>(this, getDatabasePath("arviko.db").absolutePath)
+            .openHelperFactory(net.zetetic.database.sqlcipher.SupportOpenHelperFactory(clave))
             .setQueryCoroutineContext(Dispatchers.IO)
             .addCallback(object : RoomDatabase.Callback() {
                 override fun onOpen(db: androidx.sqlite.db.SupportSQLiteDatabase) {
@@ -29,7 +40,15 @@ class ArvikoApp : Application() {
                 }
             })
             .build()
+        // Se abre ya, y no con la primera consulta: así se sabe si se puede antes de enseñar ninguna pantalla.
+        try { base.openHelper.writableDatabase } catch (e: Exception) { runCatching { base.close() }; throw e }
+        return base
     }
+
+    enum class EstadoBase { ABRIENDO, LISTA, NO_DISPONIBLE }
+    var estadoBase by androidx.compose.runtime.mutableStateOf(EstadoBase.ABRIENDO)
+        private set
+
     val repositorio by lazy { RepositorioOfertas(db) }
     val tendencias by lazy { arviko.datos.RepositorioTendencias(db) }
     val guardados by lazy { arviko.datos.RepositorioGuardados(db, repositorio) }
@@ -45,7 +64,6 @@ class ArvikoApp : Application() {
         ajustes.estilo = "nuevo"
         arviko.app.ui.Estilo.nuevo = true
         arviko.app.ui.Animaciones.reducir = ajustes.reducirAnimaciones
-        arviko.app.ui.NegroPuro.activo = ajustes.negroPuro
         AvisoVersion.programar(this, ajustes.avisoVersion) }
     /**
      * Arranque más rápido (decisión del proyecto, 4 dic 2026): la base cifrada se abre en segundo plano
@@ -53,19 +71,27 @@ class ArvikoApp : Application() {
      * en vez de hacerlo en el hilo de la pantalla con la primera consulta. Solo desde la pantalla
      * principal: las tareas de fondo (aviso de versión) no la abren si no la necesitan.
      */
-    fun abrirBaseEnSegundoPlano() {
-        Thread({ runCatching { db.openHelper.writableDatabase } }, "arviko-abrir-base").start()
+    fun abrirBaseEnSegundoPlano(deCero: Boolean = false) {
+        if (estadoBase == EstadoBase.LISTA) return
+        estadoBase = EstadoBase.ABRIENDO
+        Thread({
+            estadoBase = runCatching {
+                // Una tarea de fondo pudo abrirla mientras tanto: una base en uso no se aparta.
+                if (deCero) synchronized(alAbrirBase) { if (!baseAbierta.isInitialized()) BaseCifrada.empezarDeCero(this) }
+                db
+            }.fold({ EstadoBase.LISTA }, { EstadoBase.NO_DISPONIBLE })
+        }, "arviko-abrir-base").start()
     }
     val servicio by lazy { ServicioImportacion(db) }
     val bloqueo by lazy { Bloqueo(this) }
     /** Sección abierta en Ajustes (se recuerda al volver). */
     var seccionAjustes by androidx.compose.runtime.mutableStateOf<String?>(null)
-    val ajustes by lazy { Ajustes(getSharedPreferences("ajustes", Context.MODE_PRIVATE)) }
+    val ajustes by lazy { Ajustes(getSharedPreferences("ajustes", Context.MODE_PRIVATE), this) }
     val tareas by lazy { Tareas(this) }
 }
 
 /** Preferencias del usuario. Los medicamentos se ocultan por defecto (decisión del proyecto, 2 dic 2026). */
-class Ajustes(private val prefs: android.content.SharedPreferences) {
+class Ajustes(private val prefs: android.content.SharedPreferences, private val contexto: Context) {
     /** La guía corta de la primera vez ya se vio. */
     var guiaVista: Boolean
         get() = prefs.getBoolean("guia_vista", false)
@@ -74,6 +100,11 @@ class Ajustes(private val prefs: android.content.SharedPreferences) {
     var ocultarMedicamentos: Boolean
         get() = prefs.getBoolean("ocultar_medicamentos", true)
         set(v) { prefs.edit().putBoolean("ocultar_medicamentos", v).apply() }
+
+    /** Último recuento de ofertas: la cabecera lo enseña al abrir, mientras el recuento nuevo (lento con muchas ofertas) termina. */
+    var ultimoTotalOfertas: Int
+        get() = prefs.getInt("ultimo_total_ofertas", 0)
+        set(v) { prefs.edit().putInt("ultimo_total_ofertas", v).apply() }
 
     /** Solo se guardan las publicaciones de los últimos N días (60 por defecto). */
     var diasMaximos: Int
@@ -132,10 +163,6 @@ class Ajustes(private val prefs: android.content.SharedPreferences) {
     var versionVistaEnApp: String?
         get() = prefs.getString("version_vista_app", null)
         set(v) { prefs.edit().putString("version_vista_app", v).apply() }
-    /** Fondo negro puro en el tema oscuro (ahorra batería en pantallas OLED). Apagado de fábrica. */
-    var negroPuro: Boolean
-        get() = prefs.getBoolean("negro_puro", false)
-        set(v) { prefs.edit().putBoolean("negro_puro", v).apply() }
     /** Reducir animaciones: apagada de fábrica, solo la cambia el usuario. */
     var reducirAnimaciones: Boolean
         // Sin elección propia, reducidas en teléfonos modestos (0.22).
@@ -154,11 +181,6 @@ class Ajustes(private val prefs: android.content.SharedPreferences) {
         get() = prefs.getString("ciudad", null)
         set(v) { prefs.edit().putString("ciudad", v).apply() }
 
-    /** Vista compacta (0.21): más ofertas por pantalla, sin adornos. Apagada de fábrica. */
-    var vistaCompacta: Boolean
-        get() = prefs.getBoolean("vista_compacta", false)
-        set(v) { prefs.edit().putBoolean("vista_compacta", v).apply() }
-
     /** Resumen semanal (0.21): aviso los domingos con lo que subió y bajó. Apagado de fábrica. */
     var resumenSemanal: Boolean
         get() = prefs.getBoolean("resumen_semanal", false)
@@ -171,11 +193,11 @@ class Ajustes(private val prefs: android.content.SharedPreferences) {
 
     /** Búsquedas recientes, cifradas con la llave del teléfono (las búsquedas dicen qué compras). */
     var recientes: List<String>
-        get() = prefs.getString("recientes_c", null)?.let { BaseCifrada.descifrarTexto(it) }
+        get() = prefs.getString("recientes_c", null)?.let { BaseCifrada.descifrarTexto(contexto, it) }
             ?.split('\n')?.filter { it.isNotBlank() } ?: emptyList()
         set(v) {
             if (v.isEmpty()) prefs.edit().remove("recientes_c").apply()
-            else BaseCifrada.cifrarTexto(v.joinToString("\n"))?.let { prefs.edit().putString("recientes_c", it).apply() }
+            else BaseCifrada.cifrarTexto(contexto, v.joinToString("\n"))?.let { prefs.edit().putString("recientes_c", it).apply() }
         }
 }
 

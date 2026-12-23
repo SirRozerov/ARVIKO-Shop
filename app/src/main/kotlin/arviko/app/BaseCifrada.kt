@@ -3,18 +3,13 @@ package arviko.app
 import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
-import android.util.Base64
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
-import java.security.KeyStore
 import java.security.SecureRandom
 import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
@@ -33,11 +28,11 @@ object BaseCifrada {
     private val MAGICO = "ARVIKOC1".toByteArray(Charsets.US_ASCII)
 
     @Volatile private var cargada = false
-    fun cargarLibreria() { if (!cargada) { System.loadLibrary("sqlcipher"); cargada = true } }
+    internal var cargar: () -> Unit = { System.loadLibrary("sqlcipher") }
+    fun cargarLibreria() { if (!cargada) { cargar(); cargada = true } }
 
     private fun prefs(c: Context) = c.getSharedPreferences("seguridad", Context.MODE_PRIVATE)
 
-    /** Frase de paso de la base (la clave aleatoria en hexadecimal). La crea la primera vez. */
     /**
      * Los datos no se pudieron descifrar y se empezó de cero (se avisa una vez en pantalla).
      * Pasa si una herramienta de «cambiar de teléfono» copió los archivos: la llave del chip de
@@ -45,37 +40,153 @@ object BaseCifrada {
      */
     var reiniciada by androidx.compose.runtime.mutableStateOf(false)
 
-    @Synchronized fun frase(c: Context): ByteArray {
-        prefs(c).getString(PREF, null)?.let { guardada ->
-            runCatching { return descifrar(guardada) }
-            apartarIlegible(c)
+    internal var llavero: Llavero = LlaveroAndroid
+    internal var esperar: (Long) -> Unit = { Thread.sleep(it) }
+
+    /**
+     * Abre la base con [construir]. Un fallo pasajero (almacén de claves, disco) lanza [BaseNoDisponible]
+     * sin tocar nada. Solo se aparta, siempre junto a su clave, si la llave se perdió o el archivo está dañado.
+     */
+    @Synchronized fun <T> abrir(c: Context, construir: (ByteArray) -> T, estaVacia: (T) -> Boolean, cerrar: (T) -> Unit): T {
+        try {
+            completarApartado(c)
+            prepararSiHaceFalta(c)
+            val clave = frase(c)
+            val base = try { construir(clave) } catch (e: Exception) {
+                if (!esIlegible(e)) throw e
+                // Un segundo intento: apartar los datos no puede depender de una sola lectura.
+                esperar(300)
+                try { construir(clave) } catch (e2: Exception) {
+                    if (!esIlegible(e2)) throw e2
+                    apartar(c, DANADA)
+                    construir(frase(c))
+                }
+            }
+            if (!hayApartadaPorLlave(c) || !estaVacia(base)) return base
+            // La llave volvió y la base de ahora no tiene nada: vuelven los datos que se apartaron.
+            val (marca, suya) = apartadaQueYaSeAbre(c) ?: return base
+            cerrar(base)
+            reponer(c, marca)
+            return construir(suya)
+        } catch (e: BaseNoDisponible) { throw e } catch (e: Exception) { throw BaseNoDisponible(e) }
+    }
+
+    private fun esIlegible(e: Throwable): Boolean = generateSequence(e) { it.cause }.take(6).any {
+        it is net.zetetic.database.sqlcipher.SQLiteNotADatabaseException || it is android.database.sqlite.SQLiteDatabaseCorruptException
+    }
+
+    /** Frase de paso de la base (la clave aleatoria en hexadecimal). La crea la primera vez. */
+    @Synchronized internal fun frase(c: Context): ByteArray {
+        val p = prefs(c)
+        p.getString(PREF, null)?.let { guardada ->
+            try { return descifrarConPaciencia(c, guardada) } catch (e: LlavePerdida) { apartar(c, SIN_LLAVE) }
         }
+        // Base cifrada sin su clave guardada: tampoco se escribe encima.
+        val f = c.getDatabasePath("arviko.db")
+        if (f.length() > 0 && !esSqliteEnClaro(f)) apartar(c, SIN_LLAVE)
         val k = ByteArray(32).also { SecureRandom().nextBytes(it) }
         val hex = k.joinToString("") { "%02x".format(it) }.toByteArray(Charsets.US_ASCII)
-        guardarFrase(c, hex)
+        // Sin la clave a salvo en el disco no se crea la base: después no habría forma de abrirla.
+        if (!p.edit().putString(PREF, cifrar(c, hex)).commit()) throw BaseNoDisponible(null)
         return hex
     }
 
+    private fun descifrarConPaciencia(c: Context, guardada: String): ByteArray =
+        try { Cifrado.descifrarConPaciencia(llavero, alias(c), guardada, esperar) } catch (e: LlaveroNoDisponible) { throw BaseNoDisponible(e) }
+
+    private const val PREF_ALIAS = "alias_base"
+    private const val APARTADA = "apartada_"
+    private const val SIN_LLAVE = "llave"
+    private const val DANADA = "danada"
+    private const val APARTANDO = "apartando"
+    private const val REPONIENDO = "reponiendo"
+    private fun alias(c: Context): String = prefs(c).getString(PREF_ALIAS, null) ?: ALIAS
+
     /**
-     * No se borra nada: la base que no se puede abrir se aparta con otro nombre (por si la llave
-     * vuelve, p. ej. tras un fallo pasajero del teléfono) y se empieza con una base nueva.
+     * No se borra nada: la base (con sus diarios) cambia de nombre y su clave cifrada se guarda con la misma
+     * marca, para poder abrirla si la llave vuelve. Una base en claro se queda: no depende de ninguna clave.
      */
-    private fun apartarIlegible(c: Context) {
+    private fun apartar(c: Context, motivo: String, avisar: Boolean = true) {
         val f = c.getDatabasePath("arviko.db")
+        val p = prefs(c)
         val marca = System.currentTimeMillis()
-        listOf("", "-wal", "-shm", "-journal").forEach { suf ->
+        val anotada = p.edit().putString("$APARTADA$marca", "$motivo|${alias(c)}|${p.getString(PREF, null).orEmpty()}")
+            .putLong(APARTANDO, marca).commit()
+        if (!anotada) throw BaseNoDisponible(null)
+        // El principal, el último: mientras siga en su sitio, un corte a mitad se puede deshacer.
+        if (!esSqliteEnClaro(f)) for (suf in SUFIJOS.reversed()) {
             val a = File(f.path + suf)
-            if (a.exists()) a.renameTo(File(f.parentFile, "arviko-no-legible-$marca.db$suf"))
+            if (a.exists() && !a.renameTo(apartado(c, marca, suf))) { completarApartado(c); throw BaseNoDisponible(null) }
         }
-        prefs(c).edit().remove(PREF).putBoolean("reiniciada", true).commit()
-        reiniciada = true
+        olvidarClave(c, marca, motivo, avisar)
+    }
+
+    private fun olvidarClave(c: Context, marca: Long, motivo: String, avisar: Boolean) {
+        prefs(c).edit().remove(PREF).remove(APARTANDO).apply {
+            // Otro nombre: crear una llave con el mismo destruiría la que quizá vuelva.
+            if (motivo == SIN_LLAVE) putString(PREF_ALIAS, "$ALIAS-$marca")
+            if (avisar) putBoolean("reiniciada", true)
+        }.commit()
+        if (avisar) reiniciada = true
+    }
+
+    /** La app se cerró mientras apartaba o reponía una base: se termina o se deshace, sin separar la base de su diario ni de su clave. */
+    private fun completarApartado(c: Context) {
+        val p = prefs(c)
+        if (p.contains(REPONIENDO)) terminarDeReponer(c, p.getLong(REPONIENDO, 0))
+        if (!p.contains(APARTANDO)) return
+        val marca = p.getLong(APARTANDO, 0)
+        val f = c.getDatabasePath("arviko.db")
+        if (apartado(c, marca, "").exists()) {
+            olvidarClave(c, marca, p.getString("$APARTADA$marca", null).orEmpty().substringBefore('|'), avisar = true)
+            return
+        }
+        SUFIJOS.forEach { suf -> apartado(c, marca, suf).let { if (it.exists()) it.renameTo(File(f.path + suf)) } }
+        p.edit().remove("$APARTADA$marca").remove(APARTANDO).commit()
+    }
+
+    private fun apartado(c: Context, marca: Long, sufijo: String) =
+        File(c.getDatabasePath("arviko.db").parentFile, "arviko-no-legible-$marca.db$sufijo")
+
+    /** La persona decide no esperar más a que el teléfono deje abrir los datos. Quedan apartados con su clave. */
+    @Synchronized fun empezarDeCero(c: Context) { completarApartado(c); apartar(c, SIN_LLAVE, avisar = false) }
+
+    private fun apartadasPorLlave(c: Context): List<Pair<Long, List<String>>> = prefs(c).all
+        .filterKeys { it.startsWith(APARTADA) }.map { (k, v) -> k.removePrefix(APARTADA).toLong() to v.toString().split('|', limit = 3) }
+        .filter { (marca, d) -> d.size == 3 && d[0] == SIN_LLAVE && d[2].isNotEmpty() && apartado(c, marca, "").exists() }
+        .sortedByDescending { it.first }
+
+    private fun hayApartadaPorLlave(c: Context) = apartadasPorLlave(c).isNotEmpty()
+
+    private fun apartadaQueYaSeAbre(c: Context): Pair<Long, ByteArray>? = apartadasPorLlave(c).firstNotNullOfOrNull { (marca, d) ->
+        runCatching { descifrar(d[1], d[2]) }.getOrNull()?.let { marca to it }
+    }
+
+    private fun reponer(c: Context, marca: Long) {
+        val f = c.getDatabasePath("arviko.db")
+        val p = prefs(c)
+        val (_, alias, clave) = p.getString("$APARTADA$marca", null)!!.split('|', limit = 3)
+        SUFIJOS.forEach { suf ->
+            val vacia = File(f.parentFile, "arviko-vacia.db$suf")
+            vacia.delete()
+            File(f.path + suf).let { if (it.exists() && !it.renameTo(vacia)) throw BaseNoDisponible(null) }
+        }
+        if (!p.edit().putString(PREF, clave).putString(PREF_ALIAS, alias).putLong(REPONIENDO, marca).commit()) throw BaseNoDisponible(null)
+        terminarDeReponer(c, marca)
+    }
+
+    private fun terminarDeReponer(c: Context, marca: Long) {
+        val f = c.getDatabasePath("arviko.db")
+        SUFIJOS.forEach { suf ->
+            apartado(c, marca, suf).let { if (it.exists() && !it.renameTo(File(f.path + suf))) throw BaseNoDisponible(null) }
+        }
+        prefs(c).edit().remove("$APARTADA$marca").remove(REPONIENDO).remove("reiniciada").commit()
+        reiniciada = false
     }
 
     /** Ya se mostró el aviso de datos reiniciados. */
     fun avisoVisto(c: Context) { prefs(c).edit().remove("reiniciada").apply(); reiniciada = false }
     fun hayAviso(c: Context) = prefs(c).getBoolean("reiniciada", false)
-
-    private fun guardarFrase(c: Context, hex: ByteArray) { prefs(c).edit().putString(PREF, cifrar(hex)).commit() }
 
     fun esSqliteEnClaro(f: File): Boolean = f.isFile && f.length() >= 16 &&
         f.inputStream().use { s -> ByteArray(16).also { s.read(it) } }.let { String(it, Charsets.US_ASCII).startsWith("SQLite format 3") }
@@ -84,7 +195,7 @@ object BaseCifrada {
      * Si la base aún está en claro (versiones anteriores o copia antigua restaurada), la cifra con
      * sqlcipher_export y sustituye el archivo. Hay que llamarla antes de abrir Room.
      */
-    @Synchronized fun prepararSiHaceFalta(c: Context) {
+    @Synchronized internal fun prepararSiHaceFalta(c: Context) {
         cargarLibreria()
         completarRestauracionPendiente(c)
         val f = c.getDatabasePath("arviko.db")
@@ -108,11 +219,16 @@ object BaseCifrada {
 
     // --- Copia de seguridad con contraseña ---------------------------------------------
 
+    /** La clave de la base abierta. Nunca aparta ni crea nada: aquí la base se está usando. */
+    private fun claveGuardada(c: Context): ByteArray =
+        try { descifrarConPaciencia(c, prefs(c).getString(PREF, null) ?: throw BaseNoDisponible(null)) }
+        catch (e: LlavePerdida) { throw BaseNoDisponible(e) }
+
     /** Escribe la copia: cabecera + clave de la base protegida con la contraseña + base cifrada. */
     fun escribirCopia(c: Context, base: File, contrasena: CharArray, salida: OutputStream) {
         val sal = ByteArray(16).also { SecureRandom().nextBytes(it) }
         val cifrador = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, desdeContrasena(contrasena, sal)) }
-        val envuelta = cifrador.doFinal(frase(c))
+        val envuelta = cifrador.doFinal(claveGuardada(c))
         DataOutputStream(salida).apply {
             write(MAGICO); write(sal); write(cifrador.iv); writeInt(envuelta.size); write(envuelta)
             base.inputStream().use { it.copyTo(this) }
@@ -190,11 +306,12 @@ object BaseCifrada {
     @Synchronized fun instalarCopia(c: Context, tmp: File, nuevaClave: ByteArray?) {
         val f = c.getDatabasePath("arviko.db")
         val antes = File(f.parentFile, "arviko-antes-de-restaurar.db")
+        val nuevaCifrada = nuevaClave?.let { cifrar(c, it) }
         // La copia apartada de una restauración anterior se sustituye por la de ahora.
         SUFIJOS.forEach { File(antes.path + it).delete() }
         val p = prefs(c)
         p.edit().putBoolean(RESTAURANDO, true).putString(PREF_ANTES, p.getString(PREF, null))
-            .apply { if (nuevaClave != null) putString(PREF_NUEVA, cifrar(nuevaClave)) else remove(PREF_NUEVA) }.commit()
+            .apply { if (nuevaCifrada != null) putString(PREF_NUEVA, nuevaCifrada) else remove(PREF_NUEVA) }.commit()
         SUFIJOS.forEach { suf ->
             val a = File(f.path + suf)
             if (a.exists() && !a.renameTo(File(antes.path + suf))) throw java.io.IOException("No se pudo apartar la base actual.")
@@ -234,28 +351,14 @@ object BaseCifrada {
         SecretKeySpec(SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(PBEKeySpec(p, sal, 210_000, 256)).encoded, "AES")
 
     /** Texto cifrado con la llave del Keystore (para guardar en preferencias); null si falla. */
-    fun cifrarTexto(t: String): String? = runCatching { cifrar(t.toByteArray(Charsets.UTF_8)) }.getOrNull()
-    fun descifrarTexto(s: String): String? = runCatching { String(descifrar(s), Charsets.UTF_8) }.getOrNull()
+    fun cifrarTexto(c: Context, t: String): String? = runCatching { cifrar(c, t.toByteArray(Charsets.UTF_8)) }.getOrNull()
+    fun descifrarTexto(c: Context, s: String): String? = runCatching { String(descifrar(alias(c), s), Charsets.UTF_8) }.getOrNull()
 
     // --- Keystore ------------------------------------------------------------------------
-    private fun llave(): SecretKey {
-        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }
-        val g = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-        g.init(KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setKeySize(256).build())
-        return g.generateKey()
-    }
+    /** Solo se crea una llave si no hay ninguna clave guardada que dependa de la anterior. */
+    private fun llaveParaCifrar(c: Context): SecretKey = llavero.buscar(alias(c))
+        ?: if (prefs(c).contains(PREF)) throw BaseNoDisponible(null) else llavero.crear(alias(c))
 
-    private fun cifrar(datos: ByteArray): String {
-        val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, llave()) }
-        return Base64.encodeToString(c.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(c.doFinal(datos), Base64.NO_WRAP)
-    }
-
-    private fun descifrar(s: String): ByteArray {
-        val (iv, datos) = s.split(':', limit = 2)
-        val c = Cipher.getInstance("AES/GCM/NoPadding")
-        c.init(Cipher.DECRYPT_MODE, llave(), GCMParameterSpec(128, Base64.decode(iv, Base64.NO_WRAP)))
-        return c.doFinal(Base64.decode(datos, Base64.NO_WRAP))
-    }
+    private fun cifrar(c: Context, datos: ByteArray): String = Cifrado.cifrar(llaveParaCifrar(c), datos)
+    private fun descifrar(alias: String, s: String): ByteArray = Cifrado.descifrar(llavero, alias, s)
 }

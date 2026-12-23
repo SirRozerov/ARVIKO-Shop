@@ -93,6 +93,10 @@ data class FilaTendencia(val dia: Long, val precioCentimos: Long?, val precioUni
 data class ProductoFrecuente(val producto: String, val anuncios: Int)
 data class MensajeParaRecalcular(val id: Long, val grupoId: Long, val fechaDia: Long?, val texto: String, val huellaTexto: String)
 
+/** La cantidad y el precio por unidad que tiene hoy una oferta guardada. */
+data class CantidadGuardada(val mensajeId: Long, val grupoId: Long, val mensajeIdOrigen: Long, val indice: Int,
+                            val precioUnitario: Double?, val unidadBase: String?, val cantidadBase: Double?)
+
 data class Recuento(val grupos: Int, val mensajes: Int, val mensajesConTexto: Int, val ofertas: Int, val reconocidas: Int,
                     val conPrecio: Int, val conMoneda: Int, val conCantidad: Int, val productos: Int,
                     val medicamentos: Int, val controlados: Int, val compras: Int, val divisas: Int, val anunciosDistintos: Int,
@@ -106,6 +110,12 @@ interface ArvikoDao {
     @Query("SELECT * FROM grupo WHERE chat_id_origen = :chatId") suspend fun grupoPorChatId(chatId: Long): GrupoEntidad?
     @Query("SELECT * FROM grupo WHERE chat_id_origen IS NULL AND nombre = :nombre") suspend fun gruposSinIdPorNombre(nombre: String): List<GrupoEntidad>
     @Query("SELECT * FROM grupo WHERE id = :id") suspend fun grupo(id: Long): GrupoEntidad?
+    @Query("""
+        SELECT g.chat_id_origen AS chatId, COUNT(o.id) AS ofertas
+        FROM grupo g JOIN mensaje m ON m.grupo_id = g.id JOIN oferta o ON o.mensaje_id = m.id
+        WHERE g.chat_id_origen IS NOT NULL GROUP BY g.id
+    """)
+    suspend fun ofertasPorChat(): List<OfertasDeChat>
     @Query("SELECT * FROM grupo ORDER BY nombre") suspend fun grupos(): List<GrupoEntidad>
     @Query("DELETE FROM grupo WHERE id = :id") suspend fun borrarGrupo(id: Long): Int
     @Query("UPDATE grupo SET moneda_por_defecto = :moneda WHERE id = :id") suspend fun fijarMonedaPorDefecto(id: Long, moneda: String?): Int
@@ -213,6 +223,17 @@ interface ArvikoDao {
     @Insert suspend fun insertarProducto(p: ProductoEntidad): Long
     @Query("SELECT * FROM producto") suspend fun productos(): List<ProductoEntidad>
     @Query("DELETE FROM oferta WHERE mensaje_id IN (:mensajes)") suspend fun borrarOfertasDe(mensajes: List<Long>): Int
+    /** Todas las ofertas de los anuncios que tienen algo guardado (favorito, lista u oculta). */
+    @Query("""
+        SELECT o.mensaje_id AS mensajeId, m.grupo_id AS grupoId, m.mensaje_id_origen AS mensajeIdOrigen, o.indice AS indice,
+               p.canonico AS producto, o.precio_centimos AS precioCentimos, o.moneda AS moneda, o.cantidad_base AS cantidadBase
+        FROM mensaje m JOIN oferta o ON o.mensaje_id = m.id JOIN producto p ON p.id = o.producto_id
+        WHERE m.id IN (:mensajes)
+          AND (EXISTS (SELECT 1 FROM favorito g WHERE g.grupo_id = m.grupo_id AND g.mensaje_id_origen = m.mensaje_id_origen)
+            OR EXISTS (SELECT 1 FROM lista_compra g WHERE g.grupo_id = m.grupo_id AND g.mensaje_id_origen = m.mensaje_id_origen)
+            OR EXISTS (SELECT 1 FROM oferta_oculta g WHERE g.grupo_id = m.grupo_id AND g.mensaje_id_origen = m.mensaje_id_origen))
+    """)
+    suspend fun ofertasDeAnunciosGuardados(mensajes: List<Long>): List<OfertaReconocible>
     @Insert suspend fun insertarOfertas(os: List<OfertaEntidad>): List<Long>
 
     @Query("""
@@ -250,6 +271,15 @@ interface ArvikoDao {
           AND (:hastaDia IS NULL OR m.fecha_dia <= :hastaDia)
           AND (:incluirAgotados = 1 OR o.disponibilidad <> 'NO_DISPONIBLE')
           AND (:fts IS NULL OR m.id IN (SELECT rowid FROM mensaje_fts WHERE mensaje_fts MATCH :fts))
+          AND (:grupoId IS NULL OR m.grupo_id = :grupoId)
+          AND (:ciudad IS NULL OR g.ciudad = :ciudad)
+        ORDER BY
+          CASE WHEN :orden = 'FECHA' THEN -COALESCE(m.fecha_hora_utc, m.fecha_dia * 86400, 0) ELSE o.precio_dudoso END,
+          CASE WHEN :orden = 'FECHA' THEN 0 ELSE (p.es_combo = 1 OR o.avisos LIKE '%precio por caja o bulto%') END,
+          CASE WHEN :orden = 'FECHA' THEN 0 ELSE COALESCE(o.moneda <> 'CUP', 2) END,
+          CASE :orden WHEN 'PRECIO' THEN COALESCE(o.precio_centimos, 9e18)
+                      WHEN 'PRECIO_DESC' THEN -COALESCE(o.precio_centimos, -9e18)
+                      WHEN 'PRECIO_UNITARIO' THEN COALESCE(o.precio_unitario, 9e18) ELSE 0 END
         LIMIT :limite
     """)
     suspend fun buscarOfertas(
@@ -259,7 +289,22 @@ interface ArvikoDao {
         incluirCompras: Boolean = false,
         /** También los productos que contienen la palabra («pollo» → «muslo de pollo», «pechuga de pollo»). */
         amplio: Boolean = false,
+        /**
+         * Qué se queda si hay más de [limite]: el nombre de un [arviko.motor.busqueda.Orden], con el mismo
+         * criterio que RepositorioOfertas.ordenar. Sin orden, en búsquedas enormes faltaban las más nuevas o baratas.
+         */
+        orden: String = "FECHA",
+        grupoId: Long? = null,
+        ciudad: String? = null,
     ): List<FilaOferta>
+
+    @Query("""
+        SELECT o.mensaje_id AS mensajeId, m.grupo_id AS grupoId, m.mensaje_id_origen AS mensajeIdOrigen, o.indice AS indice,
+               o.precio_unitario AS precioUnitario, o.unidad_base AS unidadBase, o.cantidad_base AS cantidadBase
+        FROM mensaje m JOIN oferta o ON o.mensaje_id = m.id
+        WHERE m.grupo_id = :grupoId AND m.mensaje_id_origen = :origen AND o.indice = :indice
+    """)
+    suspend fun cantidadDe(grupoId: Long, origen: Long, indice: Int): CantidadGuardada?
 
 
     // --- Favoritos y búsquedas guardadas (0.8) ---------------------------------------
@@ -296,6 +341,13 @@ interface ArvikoDao {
     @Query("UPDATE busqueda_guardada SET avisada_hasta = :hasta WHERE id = :id") suspend fun marcarBusquedaAvisada(id: Long, hasta: Long): Int
 
     // --- Lista de la compra, alertas y ocultas (0.10) -----------------------------------
+    @Query("""
+        SELECT l.id AS listaId, gr.chat_id_origen AS chatIdOrigen, gr.tipo_origen AS tipoOrigen, l.mensaje_id_origen AS mensajeIdOrigen
+        FROM lista_compra l
+        JOIN grupo gr ON gr.id = l.grupo_id
+        JOIN mensaje m ON m.grupo_id = l.grupo_id AND m.mensaje_id_origen = l.mensaje_id_origen
+    """)
+    suspend fun origenesDeLista(): List<OrigenDeLista>
     @Insert(onConflict = androidx.room.OnConflictStrategy.IGNORE) suspend fun insertarEnLista(e: arviko.datos.entidades.ElementoListaEntidad): Long
     @Query("SELECT * FROM lista_compra ORDER BY hecho, creado_en") suspend fun lista(): List<arviko.datos.entidades.ElementoListaEntidad>
 
@@ -323,6 +375,7 @@ interface ArvikoDao {
     suspend fun favoritosSinOferta(): List<arviko.datos.entidades.FavoritoEntidad>
     @Query("UPDATE lista_compra SET hecho = :hecho WHERE id = :id") suspend fun marcarHecho(id: Long, hecho: Boolean): Int
     @Query("UPDATE lista_compra SET unidades = :n WHERE id = :id") suspend fun fijarUnidades(id: Long, n: Int): Int
+    @Query("UPDATE lista_compra SET unidades = MAX(1, MIN(99, unidades + :d)) WHERE id = :id") suspend fun sumarUnidades(id: Long, d: Int): Int
     @Query("DELETE FROM lista_compra WHERE id = :id") suspend fun quitarDeLista(id: Long): Int
     @Query("DELETE FROM lista_compra WHERE grupo_id = :g AND mensaje_id_origen = :m AND indice = :i") suspend fun quitarDeListaPorOferta(g: Long, m: Long, i: Int): Int
     @Query("DELETE FROM lista_compra WHERE hecho = 1") suspend fun quitarHechos(): Int
@@ -396,6 +449,10 @@ interface ArvikoDao {
 data class NoDisponible(val grupoId: Long, val mensajeIdOrigen: Long, val indice: Int, val motivo: String)
 
 /** Anuncio con algo guardado: id del grupo en Telegram (formato de exportación) y del mensaje. */
+data class OfertasDeChat(val chatId: Long, val ofertas: Int)
+
+data class OrigenDeLista(val listaId: Long, val chatIdOrigen: Long?, val tipoOrigen: String?, val mensajeIdOrigen: Long)
+
 data class MensajeGuardado(val chatIdOrigen: Long, val mensajeIdOrigen: Long)
 
 data class MensajePorHuella(val id: Long, val mensajeIdOrigen: Long, val huellaTexto: String, val fechaHoraUtc: Long?, val fechaDia: Long?)

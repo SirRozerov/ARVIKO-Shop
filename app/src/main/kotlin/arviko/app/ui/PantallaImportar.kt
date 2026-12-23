@@ -51,9 +51,10 @@ fun PantallaImportar(app: ArvikoApp, modifier: Modifier = Modifier) {
 
     val selector = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { tareas.importar(contexto.applicationContext, it) } }
 
-    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Encabezado("Importar", subtitulo = if (arviko.app.telegram.Telegram.disponible) "Lee las ofertas de tus grupos de Telegram."
-            else "Añade las ofertas de un grupo desde su exportación.", escena = remember { Escena.baileAlAzar(null) }, ayuda = Ayuda.IMPORTAR)
+    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = LocalMargenBarra.current), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Encabezado("Importar", subtitulo = if (arviko.app.telegram.Telegram.disponible) null
+            else "Añade las ofertas de un grupo desde su exportación.", ayuda = Ayuda.IMPORTAR,
+            acciones = { arviko.app.telegram.Telegram.EstadoConexion(app) })
         arviko.app.telegram.Telegram.Bloque(app)
         if (!arviko.app.telegram.Telegram.ocultarJson) {
         Bloque("Cómo exportar", Iconos.Archivo) {

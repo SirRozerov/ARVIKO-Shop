@@ -10,7 +10,6 @@ import androidx.work.WorkerParameters
 import arviko.datos.CambioProducto
 import java.time.DayOfWeek
 import java.time.Duration
-import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.temporal.TemporalAdjusters
 import java.util.concurrent.TimeUnit
@@ -24,7 +23,7 @@ class ResumenSemanal(contexto: Context, parametros: WorkerParameters) : Coroutin
     override suspend fun doWork(): Result {
         val app = applicationContext as ArvikoApp
         if (!app.ajustes.resumenSemanal) return Result.success()
-        val cambios = runCatching { app.tendencias.cambiosSemana(app.ajustes.ciudad, LocalDate.now()) }.getOrDefault(emptyList())
+        val cambios = runCatching { app.tendencias.cambiosSemana(app.ajustes.ciudad, arviko.motor.modelo.DiaCuba.hoy()) }.getOrDefault(emptyList())
         val texto = texto(cambios) ?: return Result.success()
         Notificaciones.mostrar(app, ID, "Tu semana en precios", texto, null)
         return Result.success()

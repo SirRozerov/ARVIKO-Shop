@@ -33,6 +33,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.background
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import arviko.app.ArvikoApp
 import arviko.datos.entidades.GrupoEntidad
 import kotlinx.coroutines.launch
@@ -41,7 +45,7 @@ import kotlinx.coroutines.launch
 @Composable
 private fun <T> Selector(opciones: List<T>, elegida: T, texto: (T) -> String, alElegir: (T) -> Unit) {
     // Sin sitio para tres botones en fila, los nombres saldrían cortados.
-    if (pocoAncho()) androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (pocoAncho() || anchoEnLetras() < 400f) androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         opciones.forEach { o -> androidx.compose.material3.FilterChip(o == elegida, { alElegir(o) }, { Text(texto(o)) }) }
     } else SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
         opciones.forEachIndexed { i, o ->
@@ -86,14 +90,21 @@ fun PantallaAjustes(app: ArvikoApp, modo: ModoTema, alCambiarTema: (ModoTema) ->
     // Modo fácil: ajustes reducidos a lo básico salvo que la persona pida verlos todos.
     var mostrarTodo by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val reducido = ModoFacil.activo && !mostrarTodo
-    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Encabezado("Ajustes", subtitulo = "Apariencia, privacidad, datos y más.", escena = Escena.PENSAR, ayuda = Ayuda.AJUSTES)
+    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = LocalMargenBarra.current), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Encabezado("Ajustes", ayuda = Ayuda.AJUSTES)
 
         // Buscador: filtra las secciones y abre las que coinciden.
-        androidx.compose.material3.OutlinedTextField(filtro, { filtro = it }, Modifier.fillMaxWidth(), singleLine = true,
-            placeholder = { Text("Buscar un ajuste (PIN, kilos, copia…)") }, leadingIcon = { androidx.compose.material3.Icon(Iconos.Buscar, null) },
-            shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp))
-        SeccionAjustes("Apariencia", null, "tema oscuro claro negro bateria letra tamaño modo facil grande mayores animaciones lento rapido fluido diseño", filtro, abierta, { abierta = it }) {
+        androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth().heightIn(min = 50.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp)).background(colores.surfaceContainerHigh).padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            androidx.compose.material3.Icon(Iconos.Buscar, null, Modifier.size(18.dp), tint = colores.onSurfaceVariant)
+            androidx.compose.foundation.layout.Box(Modifier.weight(1f)) {
+                if (filtro.isEmpty()) Text("Buscar un ajuste", color = colores.onSurfaceVariant)
+                androidx.compose.foundation.text.BasicTextField(filtro, { filtro = it }, Modifier.fillMaxWidth().semantics { contentDescription = "Buscar un ajuste" }, singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = colores.onSurface), cursorBrush = androidx.compose.ui.graphics.SolidColor(colores.secondary))
+            }
+            if (filtro.isNotEmpty()) androidx.compose.material3.IconButton({ filtro = "" }) { androidx.compose.material3.Icon(Iconos.Cerrar, "Borrar búsqueda", Modifier.size(18.dp)) }
+        }
+        SeccionAjustes("Apariencia", Iconos.Ver, "tema oscuro claro bateria letra tamaño modo facil grande mayores animaciones lento rapido fluido diseño", filtro, abierta, { abierta = it }) {
             Bloque("Tema y letra", null) {
                 Selector(ModoTema.entries, modo, { it.titulo }, alCambiarTema)
                 Text("Tamaño de letra", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 14.dp, bottom = 8.dp))
@@ -104,23 +115,6 @@ fun PantallaAjustes(app: ArvikoApp, modo: ModoTema, alCambiarTema: (ModoTema) ->
                         Text("Letra y botones más grandes en toda la app.", style = MaterialTheme.typography.bodySmall, color = colores.onSurfaceVariant)
                     }
                     Switch(checked = ModoFacil.activo, onCheckedChange = { ModoFacil.activo = it; app.ajustes.modoFacil = it })
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 14.dp)) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Negro puro", style = MaterialTheme.typography.bodyLarge)
-                        Text("En el tema oscuro, fondo totalmente negro: gasta menos batería en muchas pantallas.",
-                            style = MaterialTheme.typography.bodySmall, color = colores.onSurfaceVariant)
-                    }
-                    Switch(checked = NegroPuro.activo, onCheckedChange = { NegroPuro.activo = it; app.ajustes.negroPuro = it })
-                }
-                var compacta by remember { mutableStateOf(app.ajustes.vistaCompacta) }
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 14.dp)) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Vista compacta", style = MaterialTheme.typography.bodyLarge)
-                        Text("Más ofertas por pantalla: una fila por oferta, sin adornos.",
-                            style = MaterialTheme.typography.bodySmall, color = colores.onSurfaceVariant)
-                    }
-                    Switch(checked = compacta, onCheckedChange = { compacta = it; app.ajustes.vistaCompacta = it })
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 14.dp)) {
                     Column(Modifier.weight(1f)) {
@@ -325,7 +319,7 @@ fun PantallaAjustes(app: ArvikoApp, modo: ModoTema, alCambiarTema: (ModoTema) ->
                     var primero by remember { mutableStateOf<String?>(null) }
                     var error by remember { mutableStateOf<String?>(null) }
                     androidx.compose.ui.window.Dialog(onDismissRequest = { dialogo = null },
-                        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+                        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
                         if (tipo == "quitar") TecladoPin("Escribe tu PIN actual", "Para quitar el bloqueo", error, alCompletar = { pin ->
                             if (app.bloqueo.comprobar(pin)) { app.bloqueo.quitarPin(); conPin = false; conHuella = false; dialogo = null; actividad?.protegerPantalla() }
                             else error = "PIN incorrecto"
@@ -384,7 +378,7 @@ fun PantallaAjustes(app: ArvikoApp, modo: ModoTema, alCambiarTema: (ModoTema) ->
         if (ModoFacil.activo && filtro.isBlank()) TextButton(onClick = { mostrarTodo = !mostrarTodo }, modifier = Modifier.fillMaxWidth()) {
             Text(if (mostrarTodo) "Mostrar solo lo básico" else "Mostrar todos los ajustes")
         }
-        SeccionAjustes("Acerca de", null, "version actualizaciones fallo sugerir github apoyar donar", filtro, abierta, { abierta = it }) {
+        SeccionAjustes("Acerca de", Iconos.Ayuda, "version actualizaciones fallo sugerir github apoyar donar", filtro, abierta, { abierta = it }) {
             Bloque("Versión", null) {
                 // «Buscar actualizaciones» ya no está aquí: va a la vista, encima de «Síguenos» (decisión de Roz, 7 dic 2026).
                 var aviso by remember { mutableStateOf(app.ajustes.avisoVersion) }
@@ -576,14 +570,16 @@ internal fun SeccionAjustes(titulo: String, icono: androidx.compose.ui.graphics.
     if (!coincide) return
     val abiertaAhora = q.isNotEmpty() || abierta == titulo
     val c = MaterialTheme.colorScheme
-    androidx.compose.material3.Surface(color = c.surfaceContainerLow, shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+    androidx.compose.material3.Surface(color = c.surfaceContainer, shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth()) {
         Column {
             Row(Modifier.fillMaxWidth().clickable(onClickLabel = if (abiertaAhora) "Cerrar $titulo" else "Abrir $titulo") {
                     alAbrir(if (abierta == titulo) null else titulo)
-                }.padding(horizontal = 16.dp, vertical = 16.dp),
+                }.heightIn(min = 58.dp).padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                if (icono != null) androidx.compose.material3.Icon(icono, null, tint = c.secondary, modifier = Modifier.padding(end = 12.dp))
+                if (icono != null) androidx.compose.foundation.layout.Box(Modifier.padding(end = 12.dp).size(38.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp)).background(c.surfaceContainerHighest), contentAlignment = Alignment.Center) {
+                    androidx.compose.material3.Icon(icono, null, tint = c.secondary, modifier = Modifier.size(20.dp))
+                }
                 Text(titulo, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                 // La flecha gira al abrir; el contenido se despliega solo hacia abajo (antes entraba
                 // también desde la izquierda y se veía raro; prueba real de la 0.18, 5 dic 2026).

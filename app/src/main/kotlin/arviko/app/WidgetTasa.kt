@@ -11,7 +11,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import java.time.LocalDate
 
 /**
  * Widget «Tasa de hoy» (idea 3 de la 0.21): lo que pagan por 1 USD quienes compran, con los grupos del
@@ -58,7 +57,7 @@ class WidgetTasa : AppWidgetProvider() {
             val conPin = app.bloqueo.activo
             val ciudad = app.ajustes.ciudad
             val usd = if (conPin) null else runCatching {
-                app.tendencias.tasasHoy(ciudad, LocalDate.now()).firstOrNull { it.divisa == "USD" }?.compran?.mediana
+                app.tendencias.tasasHoy(ciudad, arviko.motor.modelo.DiaCuba.hoy()).firstOrNull { it.divisa == "USD" }?.compran?.mediana
             }.getOrNull()
             val (titulo, valor) = texto(conPin, usd, ciudad)
             val abrir = PendingIntent.getActivity(c, 7001, Intent(c, MainActivity::class.java)

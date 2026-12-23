@@ -54,14 +54,14 @@ class TamanosPantallaTest {
                 TemaArviko {
                     Column(Modifier.anchoMaximo(ANCHO_LECTURA).verticalScroll(rememberScrollState())) {
                         FilaDeLista(ElementoListaEntidad(1, 1, 1, 0, oferta.producto, 1_250_000, "CUP", oferta.grupo, 3, false, 0),
-                            masBarata = oferta, noDisponible = "AGOTADA", alMarcar = {}, alSumar = {}, alQuitar = {})
+                            masBarata = oferta, noDisponible = "AGOTADA", alMarcar = {}, alCambiar = {}, alQuitar = {})
                         TablaGrupo(GrupoComparacion("CUP", "kg", listOf(oferta, oferta.copy(ofertaId = 2, precioUnitario = 1500.0))))
                         ResumenSerie("Te compran a (quienes compran)", SerieProducto("dolar (usd)", "CUP", listOf(1L to 400.0), null, 400.0, 380.0))
                         if (!pocoAncho()) Row(Modifier.fillMaxWidth()) {
                             listOf("USD", "EUR", "MLC").forEach { CuadroDivisa(it, null, false, Modifier.weight(1f)) {} }
                         }
-                        TarjetaOferta(oferta, 3, alComparar = {}, alContactar = {}, alFavorito = {}, alAnadir = {}, bajo = true)
-                        FilaCompacta(oferta, maximo = 1500.0, esMejor = true, alAbrir = {}, alAnadir = {}, enLista = false, bajo = true)
+                        OfertaFila(oferta, alAbrir = {}, alAnadir = {}, enLista = false, bajo = true)
+                        OfertaFila(oferta, alAbrir = {}, alAnadir = {}, enLista = false, esMejor = true, destacada = true)
                         BarraFlotante(Seccion.BUSCAR) {}
                     }
                 }
@@ -79,7 +79,7 @@ class TamanosPantallaTest {
                         val fin = t.getLineEnd(i)
                         fin in 1 until s.length && s[fin - 1].isLetterOrDigit() && s[fin].isLetterOrDigit()
                     }
-                    if (partida || fuera) "«$s» partida=$partida fuera=$fuera" else null
+                    if (partida || fuera) "«$s» partida=$partida fuera=$fuera líneas=" + (0 until t.lineCount).map { i -> s.substring(t.getLineStart(i), t.getLineEnd(i)) } + " ancho=${t.size.width}" else null
                 }
             }
         assertTrue(fallos.joinToString("\n"), fallos.isEmpty())

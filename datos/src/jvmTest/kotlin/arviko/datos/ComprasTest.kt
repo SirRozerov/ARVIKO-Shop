@@ -182,3 +182,73 @@ class ImportarMensajesTest {
     }
 
 }
+
+class CantidadListaTest {
+    private val hoy = LocalDate.of(2026, 12, 2)
+    private lateinit var db: ArvikoDatabase
+    private lateinit var dir: File
+    private lateinit var repo: RepositorioOfertas
+    @BeforeTest fun preparar() {
+        db = BaseJvm.enMemoria(); dir = Files.createTempDirectory("arviko-cant").toFile()
+        repo = RepositorioOfertas(db, arviko.motor.busqueda.InterpreteConsulta(hoy = { hoy }))
+    }
+    @AfterTest fun cerrar() { db.close(); dir.deleteRecursively() }
+
+    private fun conUnProducto(): Pair<RepositorioCompras, Long> = runBlocking {
+        ServicioImportacion(db, hoy = { hoy }, ahora = { Instant.parse("2026-12-02T15:00:00Z") })
+            .importar(Exportaciones.escribir(dir, "a.json", Exportaciones.json("Grupo", listOf(M(1, hoy, "Arroz 1 kg 500 cup"), M(2, hoy, "Aceite 1 L 950 cup")), "private_supergroup", 9)))
+        val c = RepositorioCompras(db, ahora = { Instant.parse("2026-12-02T15:00:00Z") })
+        c.anadir(repo.buscar("arroz").filas.single())
+        c to c.lista().single().id
+    }
+
+    @Test fun `sumar y restar con tope en 1`() = runBlocking {
+        val (c, id) = conUnProducto()
+        repeat(4) { c.cambiarUnidades(id, 1) }
+        assertEquals(5, c.lista().single().unidades)
+        c.cambiarUnidades(id, -1)
+        assertEquals(4, c.lista().single().unidades)
+        repeat(10) { c.cambiarUnidades(id, -1) }
+        assertEquals(1, c.lista().single().unidades)
+        assertEquals(1, c.lista().size)
+    }
+
+    @Test fun `toques rapidos seguidos no pierden ninguno y el total cuadra`() = runBlocking {
+        val (c, id) = conUnProducto()
+        (1..20).map { launch { c.cambiarUnidades(id, 1) } }.forEach { it.join() }
+        val e = c.lista().single()
+        assertEquals(21, e.unidades)
+        assertEquals(500.0 * 21, RepositorioCompras.total(c.lista()).porMoneda["CUP"]!!, 0.001)
+        repeat(80) { c.cambiarUnidades(id, 1) }
+        assertEquals(99, c.lista().single().unidades)
+    }
+
+    @Test fun `deshacer devuelve el producto con su cantidad y marca en su sitio`() = runBlocking {
+        val (c, id) = conUnProducto()
+        c.anadir(repo.buscar("aceite").filas.single())
+        c.cambiarUnidades(id, 2); c.marcar(id, true)
+        val antes = c.lista()
+        val borrado = antes.first { it.id == id }
+        c.quitar(id)
+        assertEquals(1, c.lista().size)
+        c.restaurar(borrado)
+        assertEquals(antes, c.lista())
+        assertEquals(3, c.lista().first { it.id == id }.unidades)
+        assertTrue(c.lista().first { it.id == id }.hecho)
+    }
+
+    @Test fun `contactar desde la lista y ofertas por grupo`() = runBlocking {
+        ServicioImportacion(db, hoy = { hoy }, ahora = { Instant.parse("2026-12-02T15:00:00Z") })
+            .importar(Exportaciones.escribir(dir, "b.json", Exportaciones.json("Con enlace", listOf(M(5, hoy, "Arroz 1 kg 500 cup"), M(6, hoy, "Aceite 1 L 950 cup")), "private_supergroup", 1234567890)))
+        ServicioImportacion(db, hoy = { hoy }, ahora = { Instant.parse("2026-12-02T15:00:00Z") })
+            .importar(Exportaciones.escribir(dir, "c.json", Exportaciones.json("Basico", listOf(M(7, hoy, "Cafe 250 g 700 cup")), "private_group", null)))
+        val c = RepositorioCompras(db, ahora = { Instant.parse("2026-12-02T15:00:00Z") })
+        c.anadir(repo.buscar("arroz").filas.single()); c.anadir(repo.buscar("cafe").filas.single())
+        val lista = c.lista()
+        val enlaces = c.enlaces()
+        assertEquals(1, enlaces.size)
+        assertEquals("https://t.me/c/1234567890/5", enlaces[lista.first { it.producto.contains("arroz") }.id])
+        val cuenta = db.dao().ofertasPorChat().associate { it.chatId to it.ofertas }
+        assertEquals(2, cuenta[1234567890L])
+    }
+}

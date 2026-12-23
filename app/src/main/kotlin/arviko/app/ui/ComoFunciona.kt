@@ -74,8 +74,8 @@ enum class Ayuda(val pantalla: String) {
 @Composable
 fun BotonComoFunciona(ayuda: Ayuda, modifier: Modifier = Modifier) {
     var abierta by rememberSaveable { mutableStateOf(false) }
-    TextButton(onClick = { abierta = true }, modifier = modifier.heightIn(min = 48.dp)) {
-        Text("¿Cómo funciona?", style = MaterialTheme.typography.labelLarge)
+    androidx.compose.material3.IconButton(onClick = { abierta = true }, modifier = modifier.size(48.dp)) {
+        androidx.compose.material3.Icon(Iconos.Ayuda, "¿Cómo funciona?", Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     if (abierta) GuiaComoFunciona(ayuda.pantalla, ayuda.pasos()) { abierta = false }
 }

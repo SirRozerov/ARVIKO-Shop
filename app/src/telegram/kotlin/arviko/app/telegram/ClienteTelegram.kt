@@ -9,7 +9,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.drinkless.tdlib.Client
 import org.drinkless.tdlib.TdApi
-import java.security.SecureRandom
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -62,27 +61,19 @@ class ClienteTelegram(private val contexto: Context) {
         if (_estado.value is TdApi.AuthorizationStateWaitTdlibParameters) enviarParametros()
     }
 
-    /**
-     * Clave aleatoria que cifra la base de sesión de TDLib. Se guarda cifrada con el Keystore de
-     * Android («clave_c»); la de versiones anteriores, en claro («clave»), se pasa a cifrada.
-     */
-    private fun claveBase(): ByteArray {
-        val prefs = contexto.getSharedPreferences("telegram", Context.MODE_PRIVATE)
-        prefs.getString("clave_c", null)?.let { c ->
-            runCatching { Claves.descifrarBytes(c) }.getOrNull()?.let { return it }
-            // La llave no está (datos copiados de otro teléfono): la sesión vieja no se puede abrir.
-            // Se aparta y se entra de nuevo con el número; no se borra nada.
-            val dir = contexto.filesDir.resolve("tdlib")
-            if (dir.exists()) dir.renameTo(contexto.filesDir.resolve("tdlib-no-legible-${System.currentTimeMillis()}"))
-            prefs.edit().remove("clave_c").apply()
-        }
-        val k = prefs.getString("clave", null)?.let { android.util.Base64.decode(it, android.util.Base64.NO_WRAP) }
-            ?: ByteArray(32).also { SecureRandom().nextBytes(it) }
-        prefs.edit().putString("clave_c", Claves.cifrarBytes(k)).remove("clave").apply()
-        return k
+    /** El teléfono no deja usar la clave de la sesión ahora mismo. La sesión sigue guardada. */
+    private val _claveNoDisponible = MutableStateFlow(false)
+    val claveNoDisponible: StateFlow<Boolean> = _claveNoDisponible
+
+    /** En otro hilo: la espera entre intentos no puede parar la pantalla. */
+    fun reintentarClave() {
+        if (_claveNoDisponible.compareAndSet(true, false)) Thread({ clavesListas() }, "arviko-clave-sesion").start()
     }
 
     private fun enviarParametros() {
+        val claveSesion = try {
+            Claves.deLaSesion(contexto).also { Claves.comprobarPropias(contexto) }
+        } catch (e: Exception) { _claveNoDisponible.value = true; return }
         val claves = Claves.leer(contexto)
         _faltanClaves.value = claves == null
         if (claves == null) return
@@ -92,7 +83,7 @@ class ClienteTelegram(private val contexto: Context) {
             useTestDc = false
             databaseDirectory = dir
             filesDirectory = "$dir/archivos"
-            databaseEncryptionKey = claveBase()
+            databaseEncryptionKey = claveSesion
             useFileDatabase = false
             useChatInfoDatabase = true
             useMessageDatabase = false

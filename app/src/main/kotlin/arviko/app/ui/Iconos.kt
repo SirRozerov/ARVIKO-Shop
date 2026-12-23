@@ -97,6 +97,12 @@ object Iconos {
         quadTo(11f, 13f, 3f, 12f); quadTo(11f, 11f, 12f, 3f); close()
     }
 
+    val Ayuda = icono("ayuda") {
+        circulo(12f, 12f, 9f)
+        moveTo(9.4f, 9.6f); quadTo(9.4f, 7f, 12f, 7f); quadTo(14.6f, 7f, 14.6f, 9.3f); quadTo(14.6f, 10.9f, 12f, 12.1f); lineTo(12f, 13.4f)
+        moveTo(12f, 16.2f); lineTo(12f, 16.3f)
+    }
+
     val Abajo = icono("abajo") { moveTo(6f, 9f); lineTo(12f, 15f); lineTo(18f, 9f) }
     val Arriba = icono("arriba") { moveTo(6f, 15f); lineTo(12f, 9f); lineTo(18f, 15f) }
 
@@ -109,6 +115,7 @@ object Iconos {
     }
     val Hecho = icono("hecho") { moveTo(5f, 12.5f); lineTo(10f, 17.5f); lineTo(19f, 7f) }
     val Mas = icono("mas") { moveTo(12f, 5f); lineTo(12f, 19f); moveTo(5f, 12f); lineTo(19f, 12f) }
+    val Menos = icono("menos") { moveTo(5f, 12f); lineTo(19f, 12f) }
     val Compartir = icono("compartir") {
         circulo(18f, 5.5f, 2.5f); circulo(6f, 12f, 2.5f); circulo(18f, 18.5f, 2.5f)
         moveTo(8.2f, 10.8f); lineTo(15.8f, 6.7f); moveTo(8.2f, 13.2f); lineTo(15.8f, 17.3f)

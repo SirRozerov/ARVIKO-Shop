@@ -33,7 +33,7 @@ $(sed -e 's/[[:space:]]*$//' "$CAMBIOS")
    Si Google Play Protect avisa de que puede ser dañina, toca **Más detalles** → **Instalar de todos modos** (pasa con muchas apps que no vienen de Play Store).
 3. Si ya tienes ARVIKO 0.18 o posterior, también puedes usar **Ajustes → Buscar actualizaciones**: te lleva directo al archivo.
 
-Necesita Android 7 o posterior, de 64 bits.
+Necesita Android 7 o posterior. Funciona en teléfonos de 32 y de 64 bits.
 
 **SHA-256:** \`$SHA\`
 

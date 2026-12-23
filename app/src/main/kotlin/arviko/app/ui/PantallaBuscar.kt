@@ -1,6 +1,13 @@
 package arviko.app.ui
 
 import arviko.app.Recientes
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -31,6 +38,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -96,6 +104,9 @@ class EstadoBusqueda {
     var generacion by mutableStateOf(0)
     /** Último texto buscado: escribir lo mismo no repite la búsqueda. */
     var ultimoBuscado = ""
+
+    /** Sale de Guardadas sin tocar el texto, los resultados ni los filtros: se vuelve a lo que había. Dice si estaba dentro. */
+    fun salirDeGuardadas(): Boolean { val estaba = verGuardadas; verGuardadas = false; return estaba }
 }
 
 private val SUGERENCIAS = listOf("arroz", "pollo", "aceite", "huevos", "dólares", "leche en polvo")
@@ -106,6 +117,8 @@ fun PantallaBuscar(app: ArvikoApp, estado: EstadoBusqueda, alComparar: (String) 
                    alTendencias: () -> Unit = {}, modifier: Modifier = Modifier) {
     var ocultarMedicamentos by remember { mutableStateOf(app.ajustes.ocultarMedicamentos) }
     val totalOfertas = estado.totalOfertas
+    val totalCabecera = totalOfertas ?: app.ajustes.ultimoTotalOfertas.takeIf { it > 0 }
+    val estadoFilas = androidx.compose.foundation.lazy.rememberLazyListState()
     val alcance = rememberCoroutineScope()
     val contexto = LocalContext.current
     val foco = LocalFocusManager.current
@@ -113,6 +126,8 @@ fun PantallaBuscar(app: ArvikoApp, estado: EstadoBusqueda, alComparar: (String) 
 
     val pendientes = estado.pendientes
     var verFiltros by remember { mutableStateOf(false) }
+    // Al entrar o salir de Guardadas la fila vuelve al principio: así el chip de salida siempre se ve sin deslizar.
+    LaunchedEffect(estado.verGuardadas) { estadoFilas.scrollToItem(0) }
     var ciudades by remember { mutableStateOf<List<String>>(emptyList()) }
     var favoritas by remember { mutableStateOf<Set<Triple<Long, Long, Int>>>(emptySet()) }
     var listaGuardadas by remember { mutableStateOf<List<FilaOferta>>(emptyList()) }
@@ -161,7 +176,7 @@ fun PantallaBuscar(app: ArvikoApp, estado: EstadoBusqueda, alComparar: (String) 
     var niveles by remember { mutableStateOf<Map<Long, arviko.motor.tendencias.NivelPrecio>>(emptyMap()) }
     LaunchedEffect(estado.resultado, app.ciudad) {
         val filas = estado.resultado?.filas.orEmpty()
-        val hoy = java.time.LocalDate.now()
+        val hoy = arviko.motor.modelo.DiaCuba.hoy()
         niveles = filas.take(25).mapNotNull { f ->
             runCatching { app.tendencias.valorar(f, app.ciudad, hoy) }.getOrNull()?.let { f.ofertaId to it.nivel }
         }.toMap()
@@ -169,10 +184,10 @@ fun PantallaBuscar(app: ArvikoApp, estado: EstadoBusqueda, alComparar: (String) 
     var grupos by remember { mutableStateOf<List<arviko.datos.entidades.GrupoEntidad>>(emptyList()) }
     // Búsquedas recientes (cifradas) y lo más anunciado hoy: botones bajo la búsqueda (0.21).
     var recientes by remember { mutableStateOf<List<String>>(emptyList()) }
-    var masAnunciados by remember { mutableStateOf<List<String>>(emptyList()) }
+    var masAnunciados by remember { mutableStateOf<List<arviko.datos.ProductoFrecuente>>(emptyList()) }
     LaunchedEffect(Unit) { recientes = withContext(Dispatchers.Default) { app.ajustes.recientes } }
     LaunchedEffect(app.tareas.terminadas, app.ciudad) {
-        masAnunciados = runCatching { app.tendencias.masAnunciadosHoy(app.ciudad, java.time.LocalDate.now()) }.getOrDefault(emptyList())
+        masAnunciados = runCatching { app.tendencias.masAnunciadosConConteo(app.ciudad, arviko.motor.modelo.DiaCuba.hoy()) }.getOrDefault(emptyList())
     }
     LaunchedEffect(app.tareas.terminadas) {
         grupos = app.db.dao().grupos()
@@ -183,8 +198,14 @@ fun PantallaBuscar(app: ArvikoApp, estado: EstadoBusqueda, alComparar: (String) 
         // Al abrir, se borra lo que ya supera el límite de antigüedad.
         if (!app.tareas.trabajando) app.servicio.aplicarAntiguedad(app.ajustes.diasMaximos)
         estado.totalOfertas = app.db.dao().recuento().anunciosDistintos
+        app.ajustes.ultimoTotalOfertas = estado.totalOfertas ?: 0
         estado.pendientes = app.servicio.pendientesDeRecalcular()
         estado.cargadoTras = app.tareas.terminadas
+        app.tareas.recalcularTrasActualizar(estado.pendientes)
+    }
+
+    fun alternarGuardadas() {
+        if (!estado.salirDeGuardadas()) { estado.verGuardadas = true; recargarGuardados() }
     }
 
     fun buscar(cerrarTeclado: Boolean = true) = alcance.launch {
@@ -214,7 +235,7 @@ fun PantallaBuscar(app: ArvikoApp, estado: EstadoBusqueda, alComparar: (String) 
                 precioMin = c.precioMin ?: fl.precioMin, precioMax = c.precioMax ?: fl.precioMax,
                 // «arroz más barato» en la búsqueda manda; si no, el orden de los filtros (más reciente).
                 orden = if (Regex("\\b(barat|car[oa]s?\\b|economic)", RegexOption.IGNORE_CASE).containsMatchIn(estado.texto)) c.orden else fl.orden,
-                desde = c.desde ?: if (fl.dias > 0) java.time.LocalDate.now().minusDays(fl.dias - 1L) else null,
+                desde = c.desde ?: if (fl.dias > 0) arviko.motor.modelo.DiaCuba.hoy().minusDays(fl.dias - 1L) else null,
             ),
             limite = 100, grupoId = fl.grupoId, soloDomicilio = fl.soloDomicilio, ciudad = app.ciudad,
             excluirGrupoId = fl.excluirGrupoId, ocultarDudosos = fl.ocultarDudosos,
@@ -276,161 +297,86 @@ fun PantallaBuscar(app: ArvikoApp, estado: EstadoBusqueda, alComparar: (String) 
         Mascota(when { refrescando -> baile; despedida -> Escena.SALUDO; else -> Escena.CAER }, 88.dp,
             Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp), estirar = tirando.coerceIn(0f, 1f))
     }
+    val enResultados = estado.resultado != null || estado.verGuardadas || estado.buscando
     LazyVerticalGrid(columns = GridCells.Adaptive(340.dp),
         modifier = Modifier.fillMaxSize().graphicsLayer { translationY = altoPanel.toPx() * apertura },
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                LogoArviko(44.dp)
+        contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 4.dp, bottom = LocalMargenBarra.current),
+        verticalArrangement = Arrangement.spacedBy(3.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+        if (!enResultados || estado.verGuardadas) item(span = { GridItemSpan(maxLineSpan) }) {
+            Row(Modifier.padding(start = 8.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Mascota(Escena.REPOSO, 40.dp)
                 Column(Modifier.weight(1f)) {
-                    Text("ARVIKO Shop", style = MaterialTheme.typography.titleLarge)
-                    Text(listOfNotNull(app.ciudad, totalOfertas?.takeIf { it > 0 }?.let { String.format(java.util.Locale.forLanguageTag("es-ES"), "%,d ofertas", it) })
-                        .joinToString(" · ").ifEmpty { "Ofertas de tus grupos" },
-                        style = MaterialTheme.typography.bodySmall, color = colores.onSurfaceVariant)
+                    Text("ARVIKO Shop", fontSize = 19.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp, modifier = Modifier.semantics { heading() })
+                    Text(listOfNotNull(app.ciudad, totalCabecera?.takeIf { it > 0 }?.let { String.format(java.util.Locale.forLanguageTag("es-ES"), "%,d ofertas", it) })
+                        .joinToString(" · ").ifEmpty { "Ofertas de tus grupos" }, fontSize = 13.sp, color = colores.onSurfaceVariant)
                 }
+                EstrellaGuardadas(estado.verGuardadas) { alternarGuardadas() }
                 BotonComoFunciona(Ayuda.BUSCAR)
             }
         }
         if (ciudades.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { SelectorCiudad(ciudades, app.ciudad, app::elegirCiudad) }
         // Si la ciudad se acaba de elegir, el aviso se quita al momento (aunque la base esté ocupada leyendo).
         val sinCiudad = grupos.firstOrNull { it.ciudad == null && it.id !in app.tareas.ciudadesElegidas }
-        if (sinCiudad != null && !app.tareas.trabajando) item(span = { GridItemSpan(maxLineSpan) }) {
-            Surface(color = colores.surfaceContainerHigh, shape = RoundedCornerShape(16.dp)) {
-                Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("¿De qué ciudad es «${sinCiudad.nombre}»? Así la tasa y los precios no se mezclan.",
-                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { app.tareas.pedirCiudad(sinCiudad.id, sinCiudad.nombre) }) { Text("Indicar") }
-                }
-            }
-        }
-        if (totalOfertas != 0) item(span = { GridItemSpan(maxLineSpan) }) { TarjetaTasa(app, alTendencias) }
-        // Alertas de precio que se cumplieron al importar.
-        if (app.tareas.avisos.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-            Surface(color = colores.secondaryContainer, contentColor = colores.onSecondaryContainer, shape = RoundedCornerShape(16.dp)) {
-                Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Iconos.Campana, null, Modifier.balanceo("cumplida" + app.tareas.avisos.joinToString { "${it.alerta.id}-${it.oferta.ofertaId}" }).size(18.dp))
-                        Text("  Alertas de precio", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                        IconButton(onClick = { app.tareas.avisos = emptyList() }) { Icon(Iconos.Cerrar, "Cerrar alertas", Modifier.size(16.dp)) }
-                    }
-                    app.tareas.avisos.forEach { a ->
-                        Text("${nombreProducto(a.oferta.producto)}: " +
-                            (unitarioCorto(a.oferta)?.takeIf { a.alerta.porUnidad } ?: "${importeTexto(a.oferta)} ${monedaTexto(a.oferta)}") +
-                            " · ${grupoCorto(a.oferta.grupo)}", style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.fillMaxWidth().clickable { estado.abierta = a.oferta }.padding(vertical = 4.dp))
-                    }
-                }
+        // En Guardadas no estorba: con letra grande empujaría el chip de salida bajo la barra flotante.
+        if (sinCiudad != null && !app.tareas.trabajando && !estado.verGuardadas) item(span = { GridItemSpan(maxLineSpan) }) {
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colores.surfaceContainerHigh).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("¿De qué ciudad es «${sinCiudad.nombre}»? Así la tasa y los precios no se mezclan.",
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                TextButton(onClick = { app.tareas.pedirCiudad(sinCiudad.id, sinCiudad.nombre) }) { Text("Indicar") }
             }
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
-            TextField(
-                value = estado.texto, onValueChange = { estado.texto = it; Actividad.tocar() }, modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("¿Qué buscas? «arroz hasta 3000»") }, singleLine = true,
-                shape = RoundedCornerShape(28.dp),
-                leadingIcon = { Icon(Iconos.Buscar, contentDescription = null, tint = colores.primary) },
-                trailingIcon = {
-                    if (estado.texto.isNotEmpty()) IconButton(onClick = { estado.texto = ""; estado.resultado = null }) {
-                        Icon(Iconos.Cerrar, contentDescription = "Borrar", modifier = Modifier.size(18.dp))
-                    }
-                },
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = colores.surfaceContainerHigh, unfocusedContainerColor = colores.surfaceContainerHigh,
-                    focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
-                ),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { buscar() }),
-            )
+            CampoBusqueda(estado.texto, { estado.texto = it; Actividad.tocar() }, alBuscar = { buscar() },
+                alBorrar = { estado.texto = ""; estado.resultado = null })
         }
-        if (busquedas.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(busquedas, key = { it.busqueda.id }) { b ->
-                    androidx.compose.material3.InputChip(
-                        selected = b.nuevas > 0,
-                        onClick = { estado.texto = b.busqueda.texto; buscar() },
-                        label = { Text(b.busqueda.texto + if (b.nuevas > 0) " · ${b.nuevas} nuevas" else "") },
-                        // La campana enciende la alerta: notificación cuando aparezcan ofertas nuevas.
-                        leadingIcon = {
-                            Icon(Iconos.Campana, if (b.busqueda.avisar) "Apagar alerta" else "Avisarme de ofertas nuevas",
-                                // El dibujo sigue pequeño, pero la zona para tocar mide 48 dp.
-                                Modifier.minimumInteractiveComponentSize().size(18.dp)
-                                    .then(if (recienEncendida == b.busqueda.id && b.busqueda.avisar) Modifier.balanceo() else Modifier).clickable(
-                                    onClickLabel = if (b.busqueda.avisar) "Apagar alerta" else "Encender alerta",
-                                    role = androidx.compose.ui.semantics.Role.Switch) {
-                                    if (!b.busqueda.avisar) { pedirPermisoAvisos(); recienEncendida = b.busqueda.id }
-                                    alcance.launch { app.guardados.avisar(b.busqueda.id, !b.busqueda.avisar); recargarGuardados() }
-                                }, tint = if (b.busqueda.avisar) colores.primary else colores.onSurfaceVariant.copy(alpha = 0.6f))
-                        },
-                        trailingIcon = {
-                            Icon(Iconos.Cerrar, "Quitar búsqueda guardada", Modifier.size(16.dp)
-                                .then(Modifier.clickable { alcance.launch { app.guardados.borrarBusqueda(b.busqueda.id); recargarGuardados() } }))
-                        },
-                    )
+        // Alertas de precio que se cumplieron al importar.
+        if (app.tareas.avisos.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colores.secondaryContainer).padding(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Iconos.Campana, null, Modifier.balanceo("cumplida" + app.tareas.avisos.joinToString { "${it.alerta.id}-${it.oferta.ofertaId}" }).size(18.dp), tint = Color.White)
+                    Text("  Alertas de precio", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White, modifier = Modifier.weight(1f))
+                    IconButton(onClick = { app.tareas.avisos = emptyList() }) { Icon(Iconos.Cerrar, "Cerrar alertas", Modifier.size(16.dp), tint = Color.White) }
+                }
+                app.tareas.avisos.forEach { a ->
+                    Text("${nombreProducto(a.oferta.producto)}: " +
+                        (unitarioCorto(a.oferta)?.takeIf { a.alerta.porUnidad } ?: "${importeTexto(a.oferta)} ${monedaTexto(a.oferta)}") +
+                        " · ${grupoCorto(a.oferta.grupo)}", style = MaterialTheme.typography.bodyMedium, color = Color.White,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { estado.abierta = a.oferta }.wrapContentHeight(Alignment.CenterVertically).padding(vertical = 4.dp))
                 }
             }
         }
         if (pendientes > 0 || app.tareas.trabajando) item(span = { GridItemSpan(maxLineSpan) }) {
-            Surface(color = colores.primaryContainer, contentColor = colores.onPrimaryContainer, shape = RoundedCornerShape(16.dp)) {
-                Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                    if (app.tareas.trabajando) ProgresoTarea(app.tareas)
-                    else {
-                        Text("ARVIKO lee mejor los anuncios desde esta versión. Recalcula $pendientes anuncios guardados para corregir sus precios (sin importar otra vez).",
-                            style = MaterialTheme.typography.bodySmall)
-                        TextButton(onClick = { app.tareas.recalcular() }) { Text("Recalcular ahora") }
-                    }
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colores.primaryContainer).padding(12.dp)) {
+                if (app.tareas.trabajando) ProgresoTarea(app.tareas)
+                else {
+                    Text("ARVIKO lee mejor los anuncios desde esta versión. Recalcula $pendientes anuncios guardados para corregir sus precios (sin importar otra vez).",
+                        style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = { app.tareas.recalcular() }) { Text("Recalcular ahora") }
                 }
             }
         }
         item(span = { GridItemSpan(maxLineSpan) }) { TarjetaModoFacil(app) }
         item(span = { GridItemSpan(maxLineSpan) }) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item {
-                    FilterChip(selected = estado.verGuardadas, onClick = { estado.verGuardadas = !estado.verGuardadas; recargarGuardados() },
-                        label = { Text(if (favoritas.isEmpty()) "Guardadas" else "Guardadas (${favoritas.size})") },
-                        leadingIcon = { Icon(Iconos.Estrella, null, Modifier.size(16.dp)) }, colors = colorFiltro())
-                }
-                item {
-                    val n = estado.filtros.activos
-                    FilterChip(selected = n > 0, onClick = { verFiltros = true },
-                        label = { Text(if (n > 0) "Filtros ($n)" else "Filtros") },
-                        leadingIcon = { Icon(Iconos.Ajustes, null, Modifier.size(16.dp)) }, colors = colorFiltro())
-                }
-                item {
-                    FilterChip(selected = estado.filtros.dias == 1, onClick = {
-                        estado.filtros = estado.filtros.copy(dias = if (estado.filtros.dias == 1) 0 else 1); buscar()
-                    }, label = { Text("Hoy") }, colors = colorFiltro())
-                }
-                // Filtros rápidos (0.20): un toque, sin entrar al menú.
-                item {
-                    val barato = estado.filtros.orden == arviko.motor.busqueda.Orden.PRECIO_UNITARIO
-                    FilterChip(selected = barato, onClick = {
-                        estado.filtros = estado.filtros.copy(orden = if (barato) arviko.motor.busqueda.Orden.FECHA else arviko.motor.busqueda.Orden.PRECIO_UNITARIO); buscar()
-                    }, label = { Text("Más barato") }, leadingIcon = { Icon(Iconos.Abajo, null, Modifier.size(16.dp)) }, colors = colorFiltro())
-                }
-                item {
-                    FilterChip(selected = estado.filtros.dias == 7, onClick = {
-                        estado.filtros = estado.filtros.copy(dias = if (estado.filtros.dias == 7) 0 else 7); buscar()
-                    }, label = { Text("7 días") }, colors = colorFiltro())
-                }
-                item {
-                    FilterChip(selected = estado.filtros.ocultarDudosos, onClick = {
-                        estado.filtros = estado.filtros.copy(ocultarDudosos = !estado.filtros.ocultarDudosos); buscar()
-                    }, label = { Text("Sin precios dudosos") }, colors = colorFiltro())
-                }
-                item {
-                    FilterChip(selected = estado.filtros.soloDomicilio, onClick = {
-                        estado.filtros = estado.filtros.copy(soloDomicilio = !estado.filtros.soloDomicilio); buscar()
-                    }, label = { Text("Con domicilio") }, leadingIcon = { Icon(Iconos.Domicilio, null, Modifier.size(16.dp)) }, colors = colorFiltro())
-                }
-                item {
-                    FilterChip(selected = ocultarMedicamentos, onClick = {
-                        ocultarMedicamentos = !ocultarMedicamentos; app.ajustes.ocultarMedicamentos = ocultarMedicamentos; buscar()
-                    }, label = { Text("Sin medicamentos") }, colors = colorFiltro())
-                }
-                item {
-                    FilterChip(selected = estado.incluirCompras, onClick = { estado.incluirCompras = !estado.incluirCompras; buscar() },
-                        label = { Text("Ver quién compra") }, leadingIcon = { Icon(Iconos.Compra, null, Modifier.size(16.dp)) },
-                        colors = colorFiltro())
+            LazyRow(state = estadoFilas, horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                item { ChipGuardadas(favoritas.size, estado.verGuardadas) { alternarGuardadas() } }
+                if (!estado.verGuardadas) {
+                    item {
+                        val n = estado.filtros.activos
+                        Chip(if (n > 0) "Filtros ($n)" else "Filtros", n > 0, Iconos.Ajustes) { verFiltros = true }
+                    }
+                    if (estado.filtros.activos > 0) item { Chip("Quitar filtros", false, Iconos.Cerrar) { estado.filtros = Filtros(); buscar() } }
+                    item {
+                        val barato = estado.filtros.orden == arviko.motor.busqueda.Orden.PRECIO_UNITARIO
+                        Chip("Más barato", barato, Iconos.Abajo, alFinal = true) {
+                            estado.filtros = estado.filtros.copy(orden = if (barato) arviko.motor.busqueda.Orden.FECHA else arviko.motor.busqueda.Orden.PRECIO_UNITARIO); buscar()
+                        }
+                    }
+                    item { Chip("Hoy", estado.filtros.dias == 1) { estado.filtros = estado.filtros.copy(dias = if (estado.filtros.dias == 1) 0 else 1); buscar() } }
+                    item { Chip("Con domicilio", estado.filtros.soloDomicilio, Iconos.Domicilio) { estado.filtros = estado.filtros.copy(soloDomicilio = !estado.filtros.soloDomicilio); buscar() } }
+                    item { Chip("7 días", estado.filtros.dias == 7) { estado.filtros = estado.filtros.copy(dias = if (estado.filtros.dias == 7) 0 else 7); buscar() } }
+                    item { Chip("Sin precios dudosos", estado.filtros.ocultarDudosos) { estado.filtros = estado.filtros.copy(ocultarDudosos = !estado.filtros.ocultarDudosos); buscar() } }
+                    item { Chip("Sin medicamentos", ocultarMedicamentos) { ocultarMedicamentos = !ocultarMedicamentos; app.ajustes.ocultarMedicamentos = ocultarMedicamentos; buscar() } }
+                    item { Chip("Ver quién compra", estado.incluirCompras, Iconos.Compra) { estado.incluirCompras = !estado.incluirCompras; buscar() } }
                 }
             }
         }
@@ -439,44 +385,38 @@ fun PantallaBuscar(app: ArvikoApp, estado: EstadoBusqueda, alComparar: (String) 
         when {
             estado.verGuardadas -> {
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    if (listaGuardadas.isEmpty() && favoritosPerdidos.isEmpty()) Vacio("Aún no has guardado ofertas", "Toca la estrella de una oferta para tenerla aquí.")
+                    if (listaGuardadas.isEmpty() && favoritosPerdidos.isEmpty()) Vacio("Aún no has guardado ofertas", "Abre una oferta y toca «Guardar» para tenerla aquí.")
                     else Text("${listaGuardadas.size + favoritosPerdidos.size} guardadas" +
-                        (if (agotadas.isNotEmpty()) " · ${agotadas.size} agotadas" else ""), style = MaterialTheme.typography.labelLarge, color = colores.onSurfaceVariant)
+                        (if (agotadas.isNotEmpty()) " · ${agotadas.size} agotadas" else ""), fontSize = 13.sp, color = colores.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, top = 8.dp))
                 }
                 // Un favorito se consigue más barato: ARVIKO se sorprende.
                 items(bajadas, key = { "b${it.favorito.id}" }) { b ->
-                    Surface(color = colores.secondaryContainer, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                        .clickable { estado.abierta = b.oferta }) {
-                        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Mascota(Escena.SORPRESA, 56.dp)
-                            Column(Modifier.padding(start = 8.dp)) {
-                                Text("¡Bajó ${b.favorito.producto}!", style = MaterialTheme.typography.titleSmall, color = colores.onSecondaryContainer)
-                                Text("Ahora " + (unitarioCorto(b.oferta) ?: "${importeTexto(b.oferta)} CUP") + " en ${grupoCorto(b.oferta.grupo)}",
-                                    style = MaterialTheme.typography.bodySmall, color = colores.onSecondaryContainer)
-                            }
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colores.secondaryContainer).clickable { estado.abierta = b.oferta }.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Mascota(Escena.SORPRESA, 56.dp)
+                        Column(Modifier.padding(start = 8.dp)) {
+                            Text("¡Bajó ${b.favorito.producto}!", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                            Text("Ahora " + (unitarioCorto(b.oferta) ?: "${importeTexto(b.oferta)} CUP") + " en ${grupoCorto(b.oferta.grupo)}",
+                                style = MaterialTheme.typography.bodySmall, color = Color(0xFFCFE0FF))
                         }
                     }
                 }
                 // Ya no disponibles: el anuncio se borró. Se muestra lo que se copió al guardarlo.
                 items(favoritosPerdidos, key = { "p${it.grupoId}-${it.mensajeIdOrigen}-${it.indice}" }) { fp ->
-                    Surface(color = colores.surfaceContainer, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(nombreProducto(fp.producto), style = MaterialTheme.typography.titleMedium, color = colores.onSurfaceVariant)
-                                Text("Ya no disponible: el anuncio se borró" + (fp.precioCentimos?.let { " · era ${importe(it / 100.0)} ${fp.moneda ?: ""}" } ?: ""),
-                                    style = MaterialTheme.typography.bodySmall, color = colores.error)
-                            }
-                            IconButton(onClick = { alcance.launch { app.guardados.quitarFavorito(fp); recargarGuardados() } }) {
-                                Icon(Iconos.Cerrar, "Quitar de guardadas", Modifier.size(18.dp))
-                            }
+                    Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).clip(RoundedCornerShape(12.dp)).background(colores.surfaceContainer).padding(start = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                            Text(nombreProducto(fp.producto), fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = colores.onSurfaceVariant)
+                            Text("Ya no disponible: el anuncio se borró" + (fp.precioCentimos?.let { " · era ${importe(it / 100.0)} ${fp.moneda ?: ""}" } ?: ""),
+                                fontSize = 12.sp, color = colores.error)
+                        }
+                        IconButton(onClick = { alcance.launch { app.guardados.quitarFavorito(fp); recargarGuardados() } }) {
+                            Icon(Iconos.Cerrar, "Quitar de guardadas", Modifier.size(18.dp))
                         }
                     }
                 }
                 items(listaGuardadas, key = { "g" + it.ofertaId }) { f ->
-                    TarjetaOferta(f, veces = 1, alComparar = { alComparar(f.producto) }, alContactar = {
-                        RepositorioOfertas.enlaceTelegram(f)?.let { abrirEnlace(contexto, it) }
-                    }, alAbrir = { estado.abierta = f }, esFavorita = true, alFavorito = { alternarFavorito(f) },
-                        alAnadir = { alternarLista(f) }, enLista = estaEnLista(f))
+                    OfertaFila(f, alAbrir = { estado.abierta = f }, alAnadir = { alternarLista(f) }, enLista = estaEnLista(f))
                 }
             }
             totalOfertas == 0 -> item(span = { GridItemSpan(maxLineSpan) }) { SinDatos(alImportar) }
@@ -484,74 +424,96 @@ fun PantallaBuscar(app: ArvikoApp, estado: EstadoBusqueda, alComparar: (String) 
                 item(span = { GridItemSpan(maxLineSpan) }) { BuscandoConArviko() }
                 items(3) { TarjetaCargando() }
             }
-            r == null -> item(span = { GridItemSpan(maxLineSpan) }) {
-                Column {
-                    // ARVIKO saluda al abrir, descansa y se duerme si nadie toca la pantalla.
-                    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        MascotaViva(64.dp)
-                        Column {
-                            Text("¡Hola! ¿Qué buscamos hoy?", style = MaterialTheme.typography.titleMedium)
-                            // Resumen al abrir (0.20): lo nuevo de lo que sigue la persona.
-                            val nuevas = busquedas.sumOf { it.nuevas }
-                            val resumen = listOfNotNull(
-                                when { nuevas == 1 -> "Hay 1 oferta nueva de lo que sigues"; nuevas > 1 -> "Hay $nuevas ofertas nuevas de lo que sigues"; else -> null },
-                                when { bajadas.size == 1 -> "1 guardada bajó de precio"; bajadas.size > 1 -> "${bajadas.size} guardadas bajaron de precio"; else -> null },
-                            ).joinToString(" y ").ifEmpty { if (busquedas.isEmpty()) "Guarda una búsqueda y aquí te cuento lo nuevo." else "Nada nuevo de lo que sigues por ahora." }
-                            Text(resumen, style = MaterialTheme.typography.bodyMedium,
-                                color = if (nuevas > 0 || bajadas.isNotEmpty()) colores.secondary else colores.onSurfaceVariant)
+            r == null -> {
+                // Resumen al abrir (0.20): lo nuevo de lo que sigue la persona.
+                val nuevas = busquedas.sumOf { it.nuevas }
+                if (nuevas > 0) item(span = { GridItemSpan(maxLineSpan) }) {
+                    LaminaMascota(if (nuevas == 1) "1 oferta nueva de lo que sigues" else "$nuevas ofertas nuevas de lo que sigues", "Ver las nuevas", Escena.BUSCAR) {
+                        busquedas.firstOrNull { it.nuevas > 0 }?.let { estado.texto = it.busqueda.texto; buscar() }
+                    }
+                }
+                if (bajadas.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                    LaminaMascota(if (bajadas.size == 1) "1 guardada bajó de precio" else "${bajadas.size} guardadas bajaron de precio", "Verlas", Escena.SORPRESA) {
+                        estado.verGuardadas = true; recargarGuardados()
+                    }
+                }
+                if (busquedas.isNotEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) { TituloSeccion("Sigues estas búsquedas") }
+                    items(busquedas, key = { "s" + it.busqueda.id }) { b ->
+                        FilaBusquedaSeguida(b, avisando = b.busqueda.avisar, recien = recienEncendida == b.busqueda.id,
+                            alAbrir = { estado.texto = b.busqueda.texto; buscar() },
+                            alAvisar = {
+                                if (!b.busqueda.avisar) { pedirPermisoAvisos(); recienEncendida = b.busqueda.id }
+                                alcance.launch { app.guardados.avisar(b.busqueda.id, !b.busqueda.avisar); recargarGuardados() }
+                            },
+                            alQuitar = { alcance.launch { app.guardados.borrarBusqueda(b.busqueda.id); recargarGuardados() } })
+                    }
+                }
+                if (recientes.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                    Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Recientes", fontSize = 13.sp, color = colores.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, end = 10.dp))
+                        LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            items(recientes) { s -> Chip(s, false) { estado.texto = s; buscar() } }
+                        }
+                        Box(Modifier.size(48.dp).clickable(onClickLabel = "Borrar búsquedas recientes") {
+                            recientes = emptyList(); app.tareas.enSegundoPlano { app.ajustes.recientes = emptyList() }
+                        }, contentAlignment = Alignment.Center) { Icon(Iconos.Cerrar, "Borrar recientes", Modifier.size(16.dp), tint = colores.onSurfaceVariant) }
+                    }
+                }
+                if (masAnunciados.isNotEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) { TituloSeccion("Lo más anunciado hoy") }
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(masAnunciados, key = { it.producto }) { p ->
+                                val nombre = nombreProducto(p.producto)
+                                Column(Modifier.width(84.dp).clickable(onClickLabel = "Buscar $nombre") { estado.texto = nombre; buscar() }) {
+                                    DibujoProducto(p.producto, categoriaDe(p.producto), Modifier.fillMaxWidth().height(70.dp), lado = 84.dp, ancho = true)
+                                    Text(nombre, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, minLines = 2, lineHeight = 15.sp, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+                                    Text(if (p.anuncios == 1) "1 oferta" else "${p.anuncios} ofertas", fontSize = 12.sp, color = colores.onSurfaceVariant, maxLines = 1)
+                                }
+                            }
                         }
                     }
-                    if (recientes.isNotEmpty()) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Tus búsquedas recientes", style = MaterialTheme.typography.labelLarge, color = colores.onSurfaceVariant,
-                                modifier = Modifier.weight(1f))
-                            TextButton(onClick = {
-                                recientes = emptyList(); app.tareas.enSegundoPlano { app.ajustes.recientes = emptyList() }
-                            }) { Text("Borrar") }
-                        }
-                        FilaBotones(recientes) { s -> estado.texto = s; buscar() }
-                    }
-                    if (masAnunciados.isNotEmpty()) {
-                        Text("Lo más anunciado hoy", style = MaterialTheme.typography.labelLarge, color = colores.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 8.dp))
-                        FilaBotones(masAnunciados.map { nombreProducto(it) }) { s -> estado.texto = s; buscar() }
-                    }
-                    if (recientes.isEmpty() && masAnunciados.isEmpty()) {
-                        Text("Prueba con", style = MaterialTheme.typography.labelLarge, color = colores.onSurfaceVariant)
+                }
+                if (recientes.isEmpty() && masAnunciados.isEmpty() && busquedas.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                    Column(Modifier.padding(start = 8.dp, top = 10.dp)) {
+                        Text("Prueba con", fontSize = 13.sp, color = colores.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp))
                         FlowFilaSugerencias { s -> estado.texto = s; buscar() }
+                    }
+                }
+                if (totalOfertas != 0) item(span = { GridItemSpan(maxLineSpan) }) {
+                    Column {
+                        TituloSeccion("Tasa de hoy en tus grupos")
+                        TarjetaTasa(app, alTendencias)
                     }
                 }
             }
             else -> {
                 // Buscando otra cosa: las ofertas anteriores se quedan (atenuadas) y ARVIKO busca encima.
                 if (estado.buscando) item(span = { GridItemSpan(maxLineSpan) }) { BuscandoConArviko() }
-                r.mensajes.forEach { m -> item(span = { GridItemSpan(maxLineSpan) }) { Text(m, style = MaterialTheme.typography.bodySmall, color = colores.onSurfaceVariant) } }
+                r.mensajes.filterNot { it.startsWith("sin resultados") }.forEach { m -> item(span = { GridItemSpan(maxLineSpan) }) { Text(mensajeLegible(m), style = MaterialTheme.typography.bodySmall, color = colores.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp)) } }
                 if (r.filas.any { it.esMedicamento }) item(span = { GridItemSpan(maxLineSpan) }) {
                     val a = LocalAvisos.current
-                    Surface(color = a.medicamentoFondo, contentColor = a.medicamentoTexto, shape = RoundedCornerShape(16.dp)) {
-                        Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Icon(Iconos.Aviso, null, Modifier.size(20.dp))
-                            Text("Hay medicamentos. Venderlos sin control puede ser ilegal: comprueba receta, origen y caducidad.",
-                                style = MaterialTheme.typography.bodySmall)
-                        }
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(a.medicamentoFondo).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Iconos.Aviso, null, Modifier.size(20.dp), tint = a.medicamentoTexto)
+                        Text("Hay medicamentos. Venderlos sin control puede ser ilegal: comprueba receta, origen y caducidad.",
+                            style = MaterialTheme.typography.bodySmall, color = a.medicamentoTexto)
                     }
                 }
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                        itemVerticalAlignment = Alignment.CenterVertically) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            // Encontró algo: ARVIKO celebra un momento (una vez por búsqueda) y se queda quieto.
-                            if (r.filas.isNotEmpty() && !estado.buscando) androidx.compose.runtime.key(estado.generacion) {
-                                Mascota(Escena.CELEBRAR, 36.dp, Modifier.padding(end = 6.dp))
-                            }
-                            Text(if (r.total == 1) "1 oferta" else "${r.total} ofertas", style = MaterialTheme.typography.labelLarge,
-                                color = colores.onSurfaceVariant)
+                    Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        // Encontró algo: ARVIKO celebra un momento (una vez por búsqueda) y se queda quieto.
+                        if (r.filas.isNotEmpty() && !estado.buscando) androidx.compose.runtime.key(estado.generacion) {
+                            Mascota(Escena.CELEBRAR, 36.dp, Modifier.padding(end = 6.dp))
                         }
+                        Text(if (r.total == 1) "1 oferta" else "${r.total} ofertas", fontSize = 13.sp, color = colores.onSurfaceVariant, modifier = Modifier.weight(1f))
                         val yaGuardada = busquedas.any { it.busqueda.texto.equals(estado.texto.trim(), ignoreCase = true) }
-                        if (!yaGuardada && estado.texto.isNotBlank()) TextButton(onClick = {
+                        if (!yaGuardada && estado.texto.isNotBlank()) Row(Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).clickable {
                             alcance.launch { app.guardados.guardarBusqueda(estado.texto); recargarGuardados() }
-                        }) { Text("Guardar búsqueda") }
+                        }.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Iconos.Campana, null, Modifier.size(16.dp), tint = colores.secondary)
+                            Text("  Seguir esta búsqueda", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = colores.secondary)
+                        }
                     }
                 }
                 if (r.filas.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
@@ -561,50 +523,33 @@ fun PantallaBuscar(app: ArvikoApp, estado: EstadoBusqueda, alComparar: (String) 
                 val bajaron = bajaronDePrecio(r.filas)
                 // La zona (ciudad del grupo) solo si no se está mirando ya una ciudad.
                 val zonaDe = if (app.ciudad != null) emptyMap() else grupos.associate { it.id to it.ciudad }
-                val tarjeta: @Composable (FilaOferta, Modifier) -> Unit = { f, m0 ->
-                    val m = m0.then(Modifier.aparecer(posicion[f.ofertaId] ?: 0, estado.generacion, atenuada = estado.buscando))
-                    // Vista compacta (Ajustes → Apariencia): una fila por oferta, más ofertas por pantalla.
-                    if (app.ajustes.vistaCompacta) FilaCompacta(f, null, esMejor = false, alAbrir = { estado.abierta = f },
-                        alAnadir = { alternarLista(f) }, enLista = estaEnLista(f), modifier = m, zona = zonaDe[f.grupoId],
+                val mejor = if (r.consulta.orden != arviko.motor.busqueda.Orden.FECHA) mejorPrecio(r.filas) else null
+                val fila: @Composable (FilaOferta, Modifier) -> Unit = { f, m0 ->
+                    val esLaMejor = f.ofertaId == mejor?.first?.ofertaId
+                    OfertaFila(f, alAbrir = { estado.abierta = f }, alAnadir = { alternarLista(f) }, enLista = estaEnLista(f),
+                        modifier = m0.aparecer(posicion[f.ofertaId] ?: 0, estado.generacion, atenuada = estado.buscando),
+                        esMejor = esLaMejor, destacada = esLaMejor, veces = r.vecesPublicado[f.ofertaId] ?: 1, zona = zonaDe[f.grupoId],
                         bajo = f.ofertaId in bajaron, nivel = niveles[f.ofertaId])
-                    else TarjetaOferta(f, veces = r.vecesPublicado[f.ofertaId] ?: 1, alComparar = { alComparar(f.producto) }, alContactar = {
-                        RepositorioOfertas.enlaceTelegram(f)?.let { abrirEnlace(contexto, it) }
-                    }, alAbrir = { estado.abierta = f }, esFavorita = esFavorita(f), alFavorito = { alternarFavorito(f) }, modifier = m,
-                        alAnadir = { alternarLista(f) }, enLista = estaEnLista(f), zona = zonaDe[f.grupoId], bajo = f.ofertaId in bajaron,
-                        nivel = niveles[f.ofertaId])
                 }
-                if (Estilo.nuevo && r.consulta.orden != arviko.motor.busqueda.Orden.FECHA) {
-                    // Estilo nuevo: arriba la mejor oferta; debajo, filas compactas con barra para comparar.
-                    val mejor = mejorPrecio(r.filas)
-                    val porClave = r.filas.groupBy { claveComparable(it) }
-                    val maximos = porClave.filterKeys { it != null }.filterValues { it.size >= 2 }
-                        .mapValues { (_, l) -> l.maxOf { valorComparable(it)!! } }
-                    if (mejor != null) item(key = "mejor", span = { GridItemSpan(maxLineSpan) }) {
-                        MejorPrecio(mejor.first, alAbrir = { estado.abierta = mejor.first },
-                            modifier = Modifier.aparecer(0, estado.generacion, atenuada = estado.buscando))
-                    }
-                    items(r.filas.filter { it.ofertaId != mejor?.first?.ofertaId }, key = { it.ofertaId }) { f ->
-                        FilaCompacta(f, maximos[claveComparable(f)], esMejor = false, alAbrir = { estado.abierta = f },
-                            alAnadir = { alternarLista(f) }, enLista = estaEnLista(f), zona = zonaDe[f.grupoId], bajo = f.ofertaId in bajaron,
-                            nivel = niveles[f.ofertaId], modifier = (if (Animaciones.reducir) Modifier else Modifier.animateItem())
-                                .aparecer(posicion[f.ofertaId] ?: 0, estado.generacion, atenuada = estado.buscando))
-                    }
-                }
-                // Ordenadas por fecha: un separador por día («Hoy», «Ayer», «Lunes 1 de diciembre»).
-                else if (r.consulta.orden == arviko.motor.busqueda.Orden.FECHA) {
+                            // Ordenadas por fecha: un separador por día («Hoy», «Ayer», «Lunes 1 de diciembre»).
+                if (r.consulta.orden == arviko.motor.busqueda.Orden.FECHA) {
                     r.filas.groupBy { it.fechaDia }.forEach { (dia, filas) ->
                         item(key = "dia$dia", span = { GridItemSpan(maxLineSpan) }) {
-                            Text(etiquetaDia(dia), style = MaterialTheme.typography.titleSmall, color = colores.primary,
-                                modifier = Modifier.padding(top = 6.dp).animateItem())
+                            Text(etiquetaDia(dia), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colores.secondary,
+                                modifier = Modifier.padding(start = 8.dp, top = 10.dp, bottom = 2.dp).then(if (Animaciones.reducir) Modifier else Modifier.animateItem()))
                         }
-                        items(filas, key = { it.ofertaId }) { f -> tarjeta(f, (if (Animaciones.reducir) Modifier else Modifier.animateItem())) }
+                        items(filas, key = { it.ofertaId }) { f -> fila(f, (if (Animaciones.reducir) Modifier else Modifier.animateItem())) }
                     }
-                } else items(r.filas, key = { it.ofertaId }) { f -> tarjeta(f, (if (Animaciones.reducir) Modifier else Modifier.animateItem())) }
+                } else {
+                    // Arriba la mejor oferta; debajo, el resto en su orden.
+                    val ordenadas = if (mejor != null) listOf(mejor.first) + r.filas.filter { it.ofertaId != mejor.first.ofertaId } else r.filas
+                    items(ordenadas, key = { it.ofertaId }) { f -> fila(f, (if (Animaciones.reducir) Modifier else Modifier.animateItem())) }
+                }
             }
         }
     }
     // Al añadir a la lista: una cajita cae al carrito de ARVIKO (abajo a la derecha).
-    if (cayendo > 0) androidx.compose.runtime.key(cayendo) { CaidaAlCarrito(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp)) }
+    if (cayendo > 0) androidx.compose.runtime.key(cayendo) { CaidaAlCarrito(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = LocalMargenBarra.current + 4.dp)) }
     }
     }
 
@@ -615,25 +560,10 @@ fun PantallaBuscar(app: ArvikoApp, estado: EstadoBusqueda, alComparar: (String) 
         estado.filtros = nuevos; verFiltros = false; buscar()
     }
     estado.abierta?.let { f ->
-        HojaDetalle(app, f, veces = estado.resultado?.vecesPublicado?.get(f.ofertaId) ?: 1, alCerrar = { estado.abierta = null },
+        HojaDetalle(app, f, consulta = estado.resultado?.consulta?.takeIf { !estado.verGuardadas }, veces = estado.resultado?.vecesPublicado?.get(f.ofertaId) ?: 1, alCerrar = { estado.abierta = null },
             alComparar = { estado.abierta = null; alComparar(f.producto) },
-            alContactar = { RepositorioOfertas.enlaceTelegram(f)?.let { abrirEnlace(contexto, it) } })
-    }
-}
-
-@Composable
-private fun colorFiltro() = FilterChipDefaults.filterChipColors(
-    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-)
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun FilaBotones(textos: List<String>, alElegir: (String) -> Unit) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        textos.forEach { s -> SuggestionChip(onClick = { alElegir(s) }, label = { Text(s, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            shape = RoundedCornerShape(50)) }
+            alContactar = { RepositorioOfertas.enlaceTelegram(f)?.let { abrirEnlace(contexto, it) } },
+            esFavorita = esFavorita(f), alFavorito = { alternarFavorito(f) })
     }
 }
 
@@ -641,7 +571,7 @@ private fun FilaBotones(textos: List<String>, alElegir: (String) -> Unit) {
 @Composable
 private fun FlowFilaSugerencias(alElegir: (String) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        SUGERENCIAS.forEach { s -> SuggestionChip(onClick = { alElegir(s) }, label = { Text(s) }, shape = RoundedCornerShape(50)) }
+        SUGERENCIAS.forEach { s -> Chip(s, false) { alElegir(s) } }
     }
 }
 
@@ -665,126 +595,6 @@ fun Vacio(titulo: String, texto: String, escena: Escena = Escena.DORMIR, accion:
         Text(texto, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
         accion()
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun TarjetaOferta(f: FilaOferta, veces: Int, alComparar: () -> Unit, alContactar: () -> Unit, alAbrir: () -> Unit = {},
-                  esFavorita: Boolean = false, alFavorito: (() -> Unit)? = null, modifier: Modifier = Modifier,
-                  alAnadir: (() -> Unit)? = null, enLista: Boolean = false, zona: String? = null, bajo: Boolean = false,
-                  nivel: arviko.motor.tendencias.NivelPrecio? = null) {
-    val colores = MaterialTheme.colorScheme
-    val avisos = LocalAvisos.current
-    val vibrar = androidx.compose.ui.platform.LocalHapticFeedback.current
-    val detalles = remember(f.detalles, f.categoria) { detallesParaMostrar(f).filter { it.tipo in TIPOS_EN_TARJETA }.take(3) }
-    val escala by androidx.compose.animation.core.animateFloatAsState(
-        if (esFavorita) 1.15f else 1f, androidx.compose.animation.core.spring(dampingRatio = 0.4f), label = "estrella")
-    var chispas by remember { mutableStateOf(0) }
-    // Fila de lista de precios: lo descriptivo a la izquierda, el precio alineado a la derecha.
-    Column(modifier.fillMaxWidth().clickable(onClick = alAbrir).padding(top = 12.dp, bottom = 4.dp)) {
-        // Con letra muy grande el precio va debajo del producto: al lado no cabe y los textos se partían letra a letra.
-        val apilar = pocoAncho()
-        val precio: @Composable () -> Unit = {
-            Column(horizontalAlignment = if (apilar) Alignment.Start else Alignment.End,
-                modifier = if (apilar) Modifier.padding(top = 4.dp) else Modifier.widthIn(max = 180.dp)) {
-                val importe = importeTexto(f)
-                if (importe != null) {
-                    // El precio, grande y claro: es lo primero que se busca con la vista.
-                    Text(importe, style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = CIFRAS), fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                    Text(monedaTexto(f), style = MaterialTheme.typography.labelSmall, color = colores.onSurfaceVariant)
-                } else Text(if (f.categoria == "divisas") "Tasa no indicada" else "Sin precio",
-                    style = MaterialTheme.typography.bodyMedium, color = colores.onSurfaceVariant)
-                equivalenteCup(f)?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = colores.onSurfaceVariant) }
-            }
-        }
-        if (apilar) Column { DatosOferta(f, veces, Modifier, zona); precio() }
-        else Row(verticalAlignment = Alignment.Top) {
-            DatosOferta(f, veces, Modifier.weight(1f).padding(end = 12.dp), zona)
-            precio()
-        }
-
-        val nueva = esNueva(f)
-        val enCasa = remember(f.ofertaId, f.detalles) { precioEnCasa(f) }
-        val hayEtiquetas = nueva || bajo || enCasa != null || nivel == arviko.motor.tendencias.NivelPrecio.BARATO ||
-            nivel == arviko.motor.tendencias.NivelPrecio.CARO || detalles.isNotEmpty() || f.esMedicamento || f.precioDudoso || (f.tipo == "COMPRA" && f.categoria != "divisas") ||
-            f.disponibilidad == "NO_DISPONIBLE" || posiblementeVendido(f) || f.esCombo || porCaja(f)
-        if (hayEtiquetas) FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            // Etiquetas de color (0.20): verde = buena noticia, ámbar = cuidado, gris = información.
-            if (bajo) Etiqueta("Bajó de precio", Iconos.Abajo, verdeAhorro().copy(alpha = 0.16f), verdeAhorro(), Modifier.caidaRebote("bajo${f.ofertaId}"))
-            if (nueva) Etiqueta("Nuevo hoy", null, colores.secondaryContainer, colores.onSecondaryContainer)
-            EtiquetaNivel(nivel)
-            enCasa?.let { Etiqueta(textoEnCasa(it), null, avisos.neutroFondo, avisos.neutroTexto) }
-            if (f.medicamentoControlado) Etiqueta("Medicamento controlado", Iconos.Aviso, avisos.medicamentoFondo, avisos.medicamentoTexto)
-            else if (f.esMedicamento) Etiqueta("Medicamento", Iconos.Aviso, avisos.medicamentoFondo, avisos.medicamentoTexto)
-            if (f.precioDudoso) Etiqueta("Precio dudoso", Iconos.Aviso, avisos.dudosoFondo, avisos.dudosoTexto)
-            if (f.tipo == "COMPRA" && f.categoria != "divisas") Etiqueta("Busca comprar", Iconos.Compra, colores.primaryContainer, colores.onPrimaryContainer)
-            if (f.disponibilidad == "NO_DISPONIBLE") Etiqueta("Agotado", null, avisos.neutroFondo, avisos.neutroTexto)
-            else if (posiblementeVendido(f)) Etiqueta("Posiblemente vendido", Iconos.Aviso, avisos.dudosoFondo, avisos.dudosoTexto)
-            if (f.esCombo) Etiqueta("Combo: un precio para todo", null, avisos.neutroFondo, avisos.neutroTexto)
-            if (porCaja(f)) Etiqueta("Precio por caja", null, avisos.neutroFondo, avisos.neutroTexto)
-            detalles.forEach { EtiquetaDetalle(it) }
-        }
-
-        // Acciones discretas; «Contactar» con texto porque es la principal.
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-            if (alFavorito != null) IconButton(onClick = {
-                vibrar.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); if (!esFavorita) chispas++; alFavorito()
-            }) {
-                Icon(if (esFavorita) Iconos.Estrella else Iconos.EstrellaVacia,
-                    contentDescription = if (esFavorita) "Quitar de guardadas" else "Guardar oferta",
-                    tint = if (esFavorita) colores.secondary else colores.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp).chispas(chispas, colores.secondary).graphicsLayer { scaleX = escala; scaleY = escala })
-            }
-            if (alAnadir != null) {
-                // «+» da una vuelta y se convierte en ✔ al añadir; al revés al quitar.
-                val giro by androidx.compose.animation.core.animateFloatAsState(if (enLista) 360f else 0f,
-                    androidx.compose.animation.core.tween(350), label = "giro")
-                IconButton(onClick = {
-                    vibrar.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); alAnadir()
-                }) {
-                    Icon(if (giro > 180f) Iconos.Hecho else Iconos.Mas,
-                        if (enLista) "Quitar ${f.producto} de la lista" else "Añadir ${f.producto} a la lista de la compra",
-                        Modifier.size(20.dp).graphicsLayer { rotationZ = giro },
-                        tint = if (enLista) colores.secondary else colores.onSurfaceVariant)
-                }
-            }
-            IconButton(onClick = alComparar) { Icon(Iconos.Comparar, "Comparar precios de ${f.producto}", Modifier.size(20.dp), tint = colores.onSurfaceVariant) }
-            if (RepositorioOfertas.enlaceTelegram(f) != null) TextButton(onClick = alContactar) {
-                Icon(Iconos.Mensaje, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("Contactar")
-            }
-        }
-        HorizontalDivider(color = colores.outlineVariant.copy(alpha = 0.6f))
-    }
-}
-
-
-/** Lo descriptivo de una oferta: producto, precio por unidad, cantidad, grupo y fecha. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun DatosOferta(f: FilaOferta, veces: Int, modifier: Modifier, zona: String? = null) {
-    val colores = MaterialTheme.colorScheme
-    Row(modifier, verticalAlignment = Alignment.Top) {
-    IconoCategoria(f.categoria, Modifier.padding(end = 10.dp, top = 2.dp))
-    Column(Modifier.weight(1f)) {
-        Text(tituloOferta(f), style = MaterialTheme.typography.titleMedium, maxLines = 2,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-        RepositorioOfertas.accionDivisa(f)?.let { accion ->
-            Text(accion, style = MaterialTheme.typography.labelMedium,
-                color = if (f.tipo == "COMPRA") colores.secondary else colores.primary, modifier = Modifier.padding(top = 2.dp))
-        }
-        val unitario = unitarioCorto(f)
-        val cantidad = cantidadTexto(f)
-        if (unitario != null || cantidad != null) FlowRow(Modifier.padding(top = 3.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (unitario != null) Text(unitario, style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = CIFRAS),
-                color = colores.secondary)
-            if (cantidad != null) Text(cantidad, style = MaterialTheme.typography.bodySmall, color = colores.onSurfaceVariant)
-        }
-        Text(listOfNotNull(grupoCorto(f.grupo), zona, fechaRelativa(f), if (veces > 1) "×$veces" else null).joinToString(" · "),
-            style = MaterialTheme.typography.bodySmall, color = colores.onSurfaceVariant, maxLines = 2,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
-    }
     }
 }
 
@@ -968,4 +778,86 @@ private fun TarjetaModoFacil(app: ArvikoApp) {
 private fun abrirEnlace(c: android.content.Context, url: String) {
     val ok = runCatching { c.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.isSuccess
     if (!ok) android.widget.Toast.makeText(c, "No hay ninguna app para abrir Telegram en este teléfono.", android.widget.Toast.LENGTH_LONG).show()
+}
+
+
+/** Botón de filtro o atajo del boceto: 34 dp de alto, esquina 10, azul cuando está activo; la zona de toque mide 48 dp. */
+/** Primer chip de la fila: entra en Guardadas y, estando dentro, se ve azul con una ✕ para salir. */
+@Composable
+internal fun ChipGuardadas(cuantas: Int, activo: Boolean, alTocar: () -> Unit) {
+    Chip(if (cuantas == 0) "Guardadas" else "Guardadas ($cuantas)", activo, if (activo) Iconos.Cerrar else Iconos.EstrellaVacia, alFinal = activo, alTocar = alTocar)
+}
+
+/** La estrella de la cabecera: entra en Guardadas y, rellena y azul, sale de ellas. */
+@Composable
+internal fun EstrellaGuardadas(activa: Boolean, alTocar: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    val texto = if (activa) "Salir de guardadas" else "Ver guardadas"
+    Box(Modifier.size(48.dp).clickable(onClickLabel = texto, role = androidx.compose.ui.semantics.Role.Button, onClick = alTocar).semantics { selected = activa },
+        contentAlignment = Alignment.Center) {
+        Icon(if (activa) Iconos.Estrella else Iconos.EstrellaVacia, texto, Modifier.size(22.dp), tint = if (activa) c.primary else c.onSurfaceVariant)
+    }
+}
+
+@Composable
+fun Chip(texto: String, activo: Boolean, icono: androidx.compose.ui.graphics.vector.ImageVector? = null, alFinal: Boolean = false, alTocar: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    Box(Modifier.heightIn(min = 48.dp).clickable(onClickLabel = texto, role = androidx.compose.ui.semantics.Role.Button, onClick = alTocar)
+        .semantics { selected = activo }, contentAlignment = Alignment.Center) {
+        Row(Modifier.heightIn(min = 34.dp).clip(RoundedCornerShape(10.dp)).background(if (activo) c.primary else c.surfaceContainerHigh).padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            val tinte = if (activo) Color.White else c.onSurface
+            if (icono != null && !alFinal) Icon(icono, null, Modifier.size(14.dp), tint = tinte)
+            Text(texto, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = tinte, maxLines = 1, softWrap = false)
+            if (icono != null && alFinal) Icon(icono, null, Modifier.size(14.dp), tint = tinte)
+        }
+    }
+}
+
+/** Lámina azul con ARVIKO y un botón blanco (banner «5 ofertas nuevas de lo que sigues»). */
+@Composable
+fun LaminaMascota(titulo: String, boton: String, escena: Escena, alTocar: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF0B3FA6)).padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(titulo, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White, letterSpacing = (-0.2).sp)
+            Box(Modifier.padding(top = 10.dp).heightIn(min = 48.dp).clickable(onClickLabel = boton, onClick = alTocar), contentAlignment = Alignment.CenterStart) {
+                Text(boton, Modifier.clip(RoundedCornerShape(10.dp)).background(Color.White).padding(horizontal = 16.dp, vertical = 9.dp),
+                    fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0A56CC))
+            }
+        }
+        Mascota(escena, 72.dp)
+    }
+}
+
+/** Fila de «Sigues estas búsquedas»: la lupa, el texto, «N nuevas», la campana de alerta y quitarla. */
+@Composable
+fun FilaBusquedaSeguida(b: arviko.datos.BusquedaConNuevas, avisando: Boolean, recien: Boolean, alAbrir: () -> Unit, alAvisar: () -> Unit, alQuitar: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).clip(RoundedCornerShape(12.dp)).background(c.surfaceContainer), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable(onClickLabel = "Buscar ${b.busqueda.texto}", onClick = alAbrir).padding(start = 14.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Icon(Iconos.Buscar, null, Modifier.size(18.dp), tint = c.onSurface)
+            Text(b.busqueda.texto, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            if (b.nuevas > 0) Text(if (b.nuevas == 1) "1 nueva" else "${b.nuevas} nuevas", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(c.primary).padding(horizontal = 9.dp, vertical = 4.dp))
+        }
+        Box(Modifier.size(44.dp).clickable(onClickLabel = if (avisando) "Apagar alerta" else "Encender alerta", role = androidx.compose.ui.semantics.Role.Switch, onClick = alAvisar),
+            contentAlignment = Alignment.Center) {
+            Icon(Iconos.Campana, if (avisando) "Apagar alerta" else "Avisarme de ofertas nuevas",
+                Modifier.size(18.dp).then(if (recien && avisando) Modifier.balanceo() else Modifier),
+                tint = if (avisando) c.secondary else c.onSurfaceVariant.copy(alpha = 0.6f))
+        }
+        Box(Modifier.size(44.dp).clickable(onClickLabel = "Quitar búsqueda guardada", onClick = alQuitar), contentAlignment = Alignment.Center) {
+            Icon(Iconos.Cerrar, "Quitar búsqueda guardada", Modifier.size(16.dp), tint = c.onSurfaceVariant)
+        }
+    }
+}
+
+/** Los avisos del motor llevan claves internas: se cuentan en palabras de persona. */
+internal fun mensajeLegible(m: String): String = when (m.removePrefix("pendiente de aclarar: ")) {
+    "moneda_supuesta_cup" -> "Sin moneda en la búsqueda: se muestran precios en CUP."
+    "rango_invertido" -> "El rango de precios está al revés: pon primero el más bajo."
+    "monedas_distintas_en_el_rango" -> "El rango mezcla dos monedas: usa una sola."
+    else -> m
 }

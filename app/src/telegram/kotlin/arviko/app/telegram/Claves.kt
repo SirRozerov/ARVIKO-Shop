@@ -1,15 +1,14 @@
 package arviko.app.telegram
 
 import android.content.Context
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
 import android.util.Base64
 import arviko.app.BuildConfig
-import java.security.KeyStore
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
+import arviko.app.Cifrado
+import arviko.app.LlavePerdida
+import arviko.app.Llavero
+import arviko.app.LlaveroAndroid
+import arviko.app.LlaveroNoDisponible
+import java.security.SecureRandom
 
 /**
  * Las claves de Telegram (api_id y api_hash) son de cada persona: las crea en my.telegram.org y
@@ -47,7 +46,7 @@ object Claves {
     fun propias(c: Context): Par? {
         val prefs = c.getSharedPreferences("telegram", Context.MODE_PRIVATE)
         val id = prefs.getInt("api_id", 0)
-        val hash = prefs.getString("api_hash_c", null)?.let { runCatching { descifrar(it) }.getOrNull() }
+        val hash = prefs.getString("api_hash_c", null)?.let { runCatching { String(Cifrado.descifrar(llavero, alias(c), it)) }.getOrNull() }
         if (id != 0 && hash != null) return Par(id, hash)
         // Compilación local con -Parviko.clavesLocales=true: las claves de local.properties se pasan una
         // vez a las preferencias cifradas; así las versiones publicadas (sin claves) siguen funcionando.
@@ -57,36 +56,63 @@ object Claves {
 
     fun guardar(c: Context, p: Par) {
         c.getSharedPreferences("telegram", Context.MODE_PRIVATE).edit()
-            .putInt("api_id", p.apiId).putString("api_hash_c", cifrar(p.apiHash)).apply()
+            .putInt("api_id", p.apiId).putString("api_hash_c", cifrar(c, p.apiHash.toByteArray())).apply()
     }
 
     fun borrar(c: Context) {
         c.getSharedPreferences("telegram", Context.MODE_PRIVATE).edit().remove("api_id").remove("api_hash_c").apply()
     }
 
-    private fun llave(): SecretKey {
-        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }
-        val g = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-        g.init(KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(256).build())
-        return g.generateKey()
+    internal var llavero: Llavero = LlaveroAndroid
+    internal var esperar: (Long) -> Unit = { Thread.sleep(it) }
+
+    private const val SESION = "clave_c"
+    private const val PROPIA = "api_hash_c"
+    private const val PREF_ALIAS = "alias_llave"
+    private fun prefs(c: Context) = c.getSharedPreferences("telegram", Context.MODE_PRIVATE)
+    private fun alias(c: Context) = prefs(c).getString(PREF_ALIAS, null) ?: ALIAS
+
+    /** Solo se crea una llave si la sesión no depende de la anterior: sustituirla obligaría a conectarse otra vez. */
+    private fun cifrar(c: Context, datos: ByteArray): String {
+        val llave = try { llavero.buscar(alias(c)) } catch (e: Exception) { throw LlaveroNoDisponible(e) }
+        if (llave == null && prefs(c).contains(SESION)) throw LlaveroNoDisponible()
+        return Cifrado.cifrar(llave ?: llavero.crear(alias(c)), datos)
     }
 
-    /** AES-GCM con la llave del Keystore: «iv:datos» en Base64. */
-    fun cifrar(texto: String): String = cifrarBytes(texto.toByteArray())
-    fun descifrar(s: String): String = String(descifrarBytes(s))
-
-    fun cifrarBytes(datos: ByteArray): String {
-        val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, llave()) }
-        return Base64.encodeToString(c.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(c.doFinal(datos), Base64.NO_WRAP)
+    /**
+     * Clave aleatoria que cifra la sesión de TDLib («clave_c»); la de versiones muy viejas, sin cifrar («clave»),
+     * se pasa a cifrada. Con un fallo pasajero lanza [LlaveroNoDisponible] y no toca nada. Solo si la llave se
+     * perdió de verdad se aparta la sesión, sin borrarla, y hay que entrar otra vez con el número.
+     */
+    @Synchronized fun deLaSesion(c: Context): ByteArray {
+        val p = prefs(c)
+        p.getString(SESION, null)?.let { guardada ->
+            try { return Cifrado.descifrarConPaciencia(llavero, alias(c), guardada, esperar) } catch (e: LlavePerdida) { apartarSesion(c, guardada) }
+        }
+        // Sin sesión, pero con claves propias cifradas con la misma llave: tampoco se sustituye si solo falla un momento.
+        comprobarPropias(c)
+        val k = p.getString("clave", null)?.let { Base64.decode(it, Base64.NO_WRAP) } ?: ByteArray(32).also { SecureRandom().nextBytes(it) }
+        if (!p.edit().putString(SESION, cifrar(c, k)).remove("clave").commit()) throw LlaveroNoDisponible()
+        return k
     }
 
-    fun descifrarBytes(s: String): ByteArray {
-        val (iv, datos) = s.split(':', limit = 2)
-        val c = Cipher.getInstance("AES/GCM/NoPadding")
-        c.init(Cipher.DECRYPT_MODE, llave(), GCMParameterSpec(128, Base64.decode(iv, Base64.NO_WRAP)))
-        return c.doFinal(Base64.decode(datos, Base64.NO_WRAP))
+    /** Lanza [LlaveroNoDisponible] si hay claves propias y ahora no se pueden leer: no es lo mismo que no tenerlas. */
+    fun comprobarPropias(c: Context) {
+        val guardada = prefs(c).getString(PROPIA, null) ?: return
+        try { Cifrado.descifrarConPaciencia(llavero, alias(c), guardada, esperar) } catch (e: LlavePerdida) { }
+    }
+
+    private fun apartarSesion(c: Context, guardada: String) {
+        val marca = System.currentTimeMillis()
+        val p = prefs(c)
+        if (!p.edit().putString("sesion_apartada_$marca", "${alias(c)}|$guardada").commit()) throw LlaveroNoDisponible()
+        val dir = c.filesDir.resolve("tdlib")
+        if (dir.exists() && !dir.renameTo(c.filesDir.resolve("tdlib-no-legible-$marca"))) {
+            p.edit().remove("sesion_apartada_$marca").commit()
+            throw LlaveroNoDisponible()
+        }
+        val falta = runCatching { llavero.buscar(alias(c)) == null }.getOrDefault(true)
+        // Otro nombre: crear una llave con el mismo destruiría la que quizá vuelva.
+        p.edit().remove(SESION).apply { if (falta) putString(PREF_ALIAS, "$ALIAS-$marca") }.commit()
     }
 }

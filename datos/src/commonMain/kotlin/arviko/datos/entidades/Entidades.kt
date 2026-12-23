@@ -187,8 +187,8 @@ data class PosibleDuplicadoEntidad(
 )
 
 /**
- * Oferta guardada por el usuario. Se identifica por el mensaje de origen y su posición, que no
- * cambian al «Recalcular» (los id de oferta sí). Guarda una copia de producto y precio por si el
+ * Oferta guardada por el usuario. Se identifica por el mensaje de origen y su posición (los id de
+ * oferta cambian al «Recalcular»); si la posición cambia, la corrige GuardadosAlRecalcular. Guarda una copia de producto y precio por si el
  * mensaje se borra. Esquema 4 (0.8).
  */
 @Entity(tableName = "favorito", indices = [Index(value = ["grupo_id", "mensaje_id_origen", "indice"], unique = true)])
